@@ -13,7 +13,7 @@ import { AnalysisPanel } from "./AnalysisPanel"
 import { applyMediaCaptions, applyYoutubeCaptions, captionTracksForMedia, type CaptionTrack, languagesMatch, loadYoutubeCaptionModules, pickCaptionTrack, readYoutubeCaptionTracks, sameCaptionTracks, unloadYoutubeCaptionModules, youtubeCaptionLanguage } from "./captions"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
-import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeVideoOnly, parseSourceUrl, youtubeWatchUrlFromStream } from "./source-url"
+import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeHost, isYouTubeVideoOnly, parseSourceUrl, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, youtubeWatchUrlFromStream } from "./source-url"
 
 type YoutubePlayer = {
   playVideo: () => void; pauseVideo: () => void; seekTo: (time: number, allow: boolean) => void
@@ -40,18 +40,9 @@ function usesGoogleRelay(url: string) {
 
 function kindOf(url: string): SourceKind {
   const { hostname, pathname } = new URL(url)
-  if (hostname === "youtu.be" || hostname === "youtube.com" || hostname.endsWith(".youtube.com")) return "youtube"
+  if (isYouTubeHost(hostname)) return "youtube"
   if (/\.m3u8$/i.test(pathname) || /manifest\/hls/i.test(pathname)) return "hls"
   return "native"
-}
-
-function youtubeId(url: string) {
-  try {
-    const u = new URL(url)
-    if (u.hostname.includes("youtu.be")) return u.pathname.slice(1).split("/")[0]
-    if (u.pathname.includes("/shorts/") || u.pathname.includes("/embed/")) return u.pathname.split("/")[2]
-    return u.searchParams.get("v") || ""
-  } catch { return "" }
 }
 
 function formatTime(value: number) {
@@ -70,12 +61,14 @@ function resolveYouTubeSource(item: PlaylistItem, index: number): PlaylistItem {
   if (item.kind === "youtube") return item
   const watchUrl = youtubeWatchUrlFromStream(item.url)
   if (!watchUrl) return item
+  const rawTitle = sourceTitle(item.url, index)
   return {
     ...item,
     url: watchUrl,
     kind: "youtube",
-    title: sourceTitle(watchUrl, index),
-    originalHlsUrl: item.kind === "hls" ? item.url : undefined,
+    title: item.title === rawTitle ? sourceTitle(watchUrl, index) : item.title,
+    originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
+    originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
   }
 }
 
@@ -116,6 +109,11 @@ export function App() {
   captionsLanguageRef.current = captionsLanguage
   captionChoiceRef.current = captionChoice
   captionTracksRef.current = captionTracks
+  const [soundBlocked, setSoundBlocked] = useState(false)
+  const volumeRef = useRef(volume)
+  const mutedRef = useRef(muted)
+  volumeRef.current = volume
+  mutedRef.current = muted
   const [drawer, setDrawer] = useState(false), [nativeFullscreen, setNativeFullscreen] = useState(false), [message, setMessage] = useState("Ready for a link")
   const [expanded, setExpanded] = useState(false)
   const fullscreen = nativeFullscreen || expanded
@@ -137,7 +135,21 @@ export function App() {
   const downloadableMedia = active?.originalMediaUrl ?? (active?.kind === "native" ? active.url : null)
   const canDownload = Boolean(downloadableMedia || (downloadableHls && usesGoogleRelay(downloadableHls)))
   const isSignedGoogleStream = active && active.kind !== "youtube" && isGoogleVideoHost(new URL(active.url).hostname)
-  const sourceHasNoAudio = active && (videoOnly || isYouTubeVideoOnly(active.url))
+  const signedGoogleVideoOnly = Boolean(active && active.kind !== "youtube" && isYouTubeVideoOnly(active.url))
+  const videoOnlyItag = signedGoogleVideoOnly && active ? googleVideoItag(active.url) : null
+  const sourceHasNoAudio = Boolean(active && active.kind !== "youtube" && (videoOnly || signedGoogleVideoOnly))
+  const effectivelyMuted = muted || soundBlocked
+  const originalIsVideoOnly = Boolean(active && (
+    (active.originalMediaUrl && isYouTubeVideoOnly(active.originalMediaUrl))
+    || (active.originalHlsUrl && isYouTubeVideoOnly(active.originalHlsUrl))
+  ))
+  const downloadLabel = !canDownload
+    ? "Download unavailable for this source"
+    : signedGoogleVideoOnly || originalIsVideoOnly
+      ? "Download original stream (no audio)"
+      : active?.originalHlsUrl || active?.originalMediaUrl
+        ? "Download original stream (may be silent)"
+        : "Download video"
   const controlPortal = fullscreen ? stageRef.current : undefined
 
   const wakeControls = useCallback(() => {
@@ -214,7 +226,7 @@ export function App() {
   useEffect(() => {
     hlsRef.current?.destroy(); hlsRef.current = null; ytRef.current?.destroy(); ytRef.current = null
     setPlaying(false); setTime(0); setDuration(0)
-    setScrub(null); setVideoOnly(false); setJumpTime(""); setYoutubeReplacement(""); setReplacementError("")
+    setScrub(null); setVideoOnly(false); setJumpTime(""); setYoutubeReplacement(""); setReplacementError(""); setSoundBlocked(false)
     if (!active) return
     if (isExpiredGoogleVideoUrl(active.url)) {
       videoRef.current?.removeAttribute("src")
@@ -223,10 +235,11 @@ export function App() {
       setCaptionsResolved(true)
       return
     }
-    const resumeAt = progress.current[active.id] || 0
+    const savedAt = progress.current[active.id]
+    const resumeAt = typeof savedAt === "number" ? savedAt : active.kind === "youtube" ? youtubeStartSeconds(active.url) : 0
     setTime(resumeAt)
     if (active.kind === "youtube") {
-      const id = youtubeId(active.url)
+      const id = youtubeVideoId(active.url)
       if (!id) { setMessage("This YouTube URL is not valid"); setCaptionsResolved(true); return }
       const container = ytNodeRef.current
       if (!container) return
@@ -235,6 +248,12 @@ export function App() {
       let discovered = false
       let probing = true
       setMessage("Loading YouTube video…")
+      const applyAudible = (target: YoutubePlayer) => {
+        const level = Math.round((volumeRef.current || 0) * 100)
+        target.setVolume(level)
+        if (mutedRef.current || level === 0) target.mute()
+        else target.unMute()
+      }
       const discoverCaptions = () => {
         if (disposed || discovered || !probing) return
         const current = ytRef.current
@@ -263,30 +282,35 @@ export function App() {
       let playbackTimer = 0
       const mount = () => {
         if (disposed || player || !window.YT?.Player) return
-        const host = document.createElement("div")
-        container.append(host)
-        const language = captionsLanguageRef.current
-        player = new window.YT.Player(host, {
-          videoId: id,
-          playerVars: {
-            controls: 0, rel: 0, playsinline: 1, start: Math.floor(resumeAt), origin: location.origin,
-            cc_load_policy: captionsOnRef.current ? 1 : 0,
-            ...(language ? { cc_lang_pref: language } : {}),
-          },
+        const iframe = document.createElement("iframe")
+        iframe.className = "youtube-embed"
+        iframe.title = "YouTube video"
+        iframe.allowFullscreen = true
+        iframe.referrerPolicy = "strict-origin-when-cross-origin"
+        iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        const embed = new URL(youtubeEmbedUrl(id, resumeAt, location.origin))
+        embed.searchParams.set("cc_load_policy", captionsOnRef.current ? "1" : "0")
+        if (captionsLanguageRef.current) embed.searchParams.set("cc_lang_pref", captionsLanguageRef.current)
+        iframe.src = embed.toString()
+        container.append(iframe)
+        player = new window.YT.Player(iframe, {
           events: {
             onReady: ({ target }: { target: YoutubePlayer }) => {
               if (disposed) return
               ytRef.current = target
-              target.setVolume(volume * 100)
-              if (muted) target.mute()
+              applyAudible(target)
+              if (resumeAt > 0 && Math.abs((target.getCurrentTime() || 0) - resumeAt) > 1) target.seekTo(resumeAt, true)
               setDuration(target.getDuration() || 0)
               setMessage(active.originalHlsUrl || active.originalMediaUrl ? "Playing from the original YouTube source" : "YouTube ready")
               discoverCaptions()
             },
             onApiChange: () => discoverCaptions(),
-            onStateChange: ({ data }: { data: number }) => {
+            onStateChange: ({ data, target }: { data: number; target: YoutubePlayer }) => {
               if (disposed) return
               setPlaying(data === 1)
+              const forced = data === 1 && Boolean(target.isMuted()) && !mutedRef.current && volumeRef.current > 0
+              setSoundBlocked(forced)
+              if (forced) setMessage("The browser started this video muted. Use Unmute for sound.")
               if (data !== 1 || discovered) return
               probing = true
               discoverCaptions()
@@ -361,7 +385,7 @@ export function App() {
       hls.on(Hls.Events.BUFFER_CODECS, (_, tracks) => {
         setVideoOnly(Boolean(tracks.video && !tracks.audio && !tracks.audiovideo && hls.audioTracks.length === 0))
       })
-      hls.on(Hls.Events.MANIFEST_PARSED, () => setMessage("HLS stream ready"))
+      hls.on(Hls.Events.MANIFEST_PARSED, () => setMessage(isYouTubeVideoOnly(active.url) ? "Video-only YouTube stream. Paste the watch link below for sound." : "HLS stream ready"))
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => publishMedia(true))
       hls.on(Hls.Events.SUBTITLE_TRACKS_CLEARED, () => publishMedia(true))
       hls.on(Hls.Events.ERROR, (_, data) => {
@@ -375,6 +399,7 @@ export function App() {
       })
       resolveTimer = window.setTimeout(() => publishMedia(true), 1200)
     } else {
+      if (isYouTubeVideoOnly(active.url)) setMessage("Video-only YouTube stream. Paste the watch link below for sound.")
       video.src = playbackUrl
       video.load()
       video.addEventListener("loadedmetadata", onTextTrack)
@@ -419,8 +444,14 @@ export function App() {
     const timer = window.setInterval(() => {
       if (active?.kind !== "youtube" || !ytRef.current) return
       const pos = ytRef.current.getCurrentTime()
-      if (pos > 0 || !progress.current[active.id]) recordTime(active.id, pos)
+      const state = ytRef.current.getPlayerState()
+      if ((state === 1 || state === 2) && pos > 0) recordTime(active.id, pos)
       setDuration(ytRef.current.getDuration() || 0)
+      if (state === 1) {
+        const forced = ytRef.current.isMuted() && !mutedRef.current && volumeRef.current > 0
+        setSoundBlocked(forced)
+        if (forced) setMessage("The browser started this video muted. Use Unmute for sound.")
+      }
     }, 500)
     return () => clearInterval(timer)
   }, [active?.id])
@@ -432,25 +463,42 @@ export function App() {
     if (!url) { setMessage("Paste a complete HTTP or HTTPS video link."); return }
     const item = resolveYouTubeSource({ id: crypto.randomUUID(), url, title: sourceTitle(url, playlist.length), kind: kindOf(url), addedAt: Date.now(), folderId: destination?.id }, playlist.length)
     if (isExpiredGoogleVideoUrl(item.url)) { setMessage(expiredMessage); return }
+    if (item.kind === "youtube" && typeof progress.current[item.id] !== "number") {
+      const start = youtubeStartSeconds(item.url)
+      if (start > 0) progress.current[item.id] = start
+    }
     const next = [...playlist, item]; setPlaylist(next); setActiveId(item.id); setInput(""); setDestinationId(undefined); persist(next, item.id); setMessage(`${item.kind.toUpperCase()} source added`)
   }
 
   const replaceWithYouTube = (event: FormEvent) => {
     event.preventDefault()
     if (!active || active.kind === "youtube") return
-    const url = canonicalYouTubeUrl(youtubeReplacement)
+    const url = youtubePlaybackUrl(youtubeReplacement)
     if (!url) { setReplacementError("Paste the original YouTube watch or share link."); return }
+    const start = youtubeStartSeconds(url)
+    if (start > 0 && !(progress.current[active.id] > 0)) progress.current[active.id] = start
     setPlaylist(current => current.map(item => item.id === active.id ? {
       ...item, url, kind: "youtube",
       originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
       originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
     } : item))
+    setMessage("Switched to the YouTube video. Sound comes from the official player.")
   }
 
   const togglePlay = () => {
     if (!active) return
     if (!playing && isExpiredGoogleVideoUrl(active.url)) { setMessage(expiredMessage); return }
-    if (active.kind === "youtube") { playing ? ytRef.current?.pauseVideo() : ytRef.current?.playVideo() }
+    if (active.kind === "youtube") {
+      const player = ytRef.current
+      if (playing) player?.pauseVideo()
+      else {
+        if (!mutedRef.current && volumeRef.current > 0) {
+          player?.unMute()
+          player?.setVolume(Math.round(volumeRef.current * 100))
+        }
+        player?.playVideo()
+      }
+    }
     else { const v = videoRef.current; if (!v) return; playing ? v.pause() : v.play().catch(() => setMessage("Playback was blocked by the browser")) }
   }
   const seek = (delta: number) => {
@@ -477,15 +525,43 @@ export function App() {
   const changeRate = (next: number) => { setRate(next); if (active?.kind === "youtube") ytRef.current?.setPlaybackRate(next); else if (videoRef.current) videoRef.current.playbackRate = next }
   const changeVolume = (next: number) => {
     setVolume(next); setMuted(next === 0)
+    if (next > 0) setSoundBlocked(false)
     if (active?.kind === "youtube") {
       ytRef.current?.setVolume(next * 100)
       if (next > 0) ytRef.current?.unMute()
+      else ytRef.current?.mute()
     } else if (videoRef.current) {
       videoRef.current.volume = next
       videoRef.current.muted = next === 0
     }
   }
-  const toggleMute = () => { const next = !muted; setMuted(next); if (active?.kind === "youtube") next ? ytRef.current?.mute() : ytRef.current?.unMute(); else if (videoRef.current) videoRef.current.muted = next }
+  const unmutePlayback = () => {
+    const level = volume > 0 ? volume : 0.85
+    if (volume === 0) setVolume(level)
+    setMuted(false)
+    setSoundBlocked(false)
+    if (active?.kind === "youtube") {
+      ytRef.current?.unMute()
+      ytRef.current?.setVolume(Math.round(level * 100))
+      if (!playing) ytRef.current?.playVideo()
+    } else if (videoRef.current) {
+      videoRef.current.muted = false
+      videoRef.current.volume = level
+    }
+    setMessage(active?.kind === "youtube" ? "YouTube ready" : "Video ready")
+  }
+  const toggleMute = () => {
+    const next = !effectivelyMuted
+    setMuted(next)
+    setSoundBlocked(false)
+    if (active?.kind === "youtube") {
+      if (next) ytRef.current?.mute()
+      else {
+        ytRef.current?.unMute()
+        ytRef.current?.setVolume(Math.round((volume || 0.85) * 100))
+      }
+    } else if (videoRef.current) videoRef.current.muted = next
+  }
   const captionsUnavailable = captionsResolved && captionTracks.length === 0
   const captionsActive = captionsOn && !captionsUnavailable
   const captionsLabel = captionsUnavailable ? "No subtitles available" : captionsActive ? "Turn off subtitles" : "Turn on subtitles"
@@ -601,11 +677,12 @@ export function App() {
                 video.muted = muted
                 video.playbackRate = rate
                 setDuration(video.duration)
-                setMessage("Video ready")
-              }} onError={() => setMessage("This source could not be loaded. It may be expired or blocked by CORS.")} />}
+                setMessage(isYouTubeVideoOnly(active.url) ? "Video-only YouTube stream. Paste the watch link below for sound." : "Video ready")
+              }} onError={() => setMessage(isYouTubeVideoOnly(active.url) ? "This video-only stream didn't load. Paste the YouTube watch link below to play it with sound." : "This source could not be loaded. It may be expired or blocked by CORS.")} />}
             {active && <div className="click-grid"><button aria-label="Go back 5 seconds" onClick={() => seek(-5)} /><button aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} /><button aria-label="Go forward 5 seconds" onClick={() => seek(5)} /></div>}
             {seekFlash && <div className={`seek-flash ${seekFlash}`}><div>{seekFlash === "back" ? <Rewind /> : <FastForward />}<span>5 SEC</span></div></div>}
             {active && !playing && <button className="center-play" onClick={togglePlay} aria-label="Play"><Play fill="currentColor" /></button>}
+            {active?.kind === "youtube" && soundBlocked && <button type="button" className="unmute-banner" onClick={unmutePlayback}><VolumeX />Unmute</button>}
             {active && <div className="controls">
               <div className="progress-row">
                 <span>{formatTime(scrub ?? time)}</span>
@@ -619,7 +696,7 @@ export function App() {
                 <span>{finiteDuration ? formatTime(finiteDuration) : "–"}</span>
               </div>
               <div className="control-row">
-                <div className="control-group"><IconButton label="Back 5 seconds" onClick={() => seek(-5)}><span className="seek-icon"><RotateCcw /><span>5</span></span></IconButton><button className="play-button" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><IconButton label="Forward 5 seconds" onClick={() => seek(5)}><span className="seek-icon"><RotateCw /><span>5</span></span></IconButton><div className="volume-control"><IconButton label={muted ? "Unmute" : "Mute"} onClick={toggleMute}>{muted || volume === 0 ? <VolumeX /> : volume < .5 ? <Volume1 /> : <Volume2 />}</IconButton><Slider.Root className="slider volume" min={0} max={1} step={0.01} value={[muted ? 0 : volume]} onValueChange={v => changeVolume(v[0])}><Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track><Slider.Thumb className="slider-thumb" aria-label="Volume" /></Slider.Root></div></div>
+                <div className="control-group"><IconButton label="Back 5 seconds" onClick={() => seek(-5)}><span className="seek-icon"><RotateCcw /><span>5</span></span></IconButton><button className="play-button" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><IconButton label="Forward 5 seconds" onClick={() => seek(5)}><span className="seek-icon"><RotateCw /><span>5</span></span></IconButton><div className="volume-control"><IconButton label={effectivelyMuted ? "Unmute" : "Mute"} onClick={toggleMute}>{effectivelyMuted || volume === 0 ? <VolumeX /> : volume < .5 ? <Volume1 /> : <Volume2 />}</IconButton><Slider.Root className="slider volume" min={0} max={1} step={0.01} value={[effectivelyMuted ? 0 : volume]} onValueChange={v => changeVolume(v[0])}><Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track><Slider.Thumb className="slider-thumb" aria-label="Volume" /></Slider.Root></div></div>
                 <div className="control-group">
                   <div className="captions-control">
                     <Tooltip.Root>
@@ -642,7 +719,7 @@ export function App() {
                   </div>
                   <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="rate-button" aria-label={`Playback speed ${rate} times`}><Gauge />{rate}×<ChevronDown /></button></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu" sideOffset={8} align="end"><DropdownMenu.Label>Playback speed</DropdownMenu.Label>{RATES.map(r => <DropdownMenu.Item className="menu-item" key={r} onSelect={() => changeRate(r)}>{r}×{rate === r && <Check />}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
                   <IconButton label="Picture in picture" portal={controlPortal} onClick={togglePip} disabled={active.kind === "youtube"}><PictureInPicture /></IconButton>
-                  <IconButton label={canDownload ? (active.originalHlsUrl || active.originalMediaUrl) ? "Download original stream (may be silent)" : "Download video" : "Download unavailable for this source"} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
+                  <IconButton label={downloadLabel} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
                   <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div><div className="shortcut"><span>Subtitles</span><kbd>C</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
                   <IconButton label={fullscreen ? "Exit fullscreen" : "Fullscreen"} portal={controlPortal} onClick={toggleFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</IconButton>
                 </div>
@@ -654,9 +731,10 @@ export function App() {
             <input id="jump-time" placeholder="1:23.5" value={jumpTime} onChange={event => setJumpTime(event.target.value)} />
             <button type="submit">Go</button>
           </form>}
-          {sourceHasNoAudio && <p className="audio-notice" role="status">This stream has no audio track. Use the original YouTube link or a stream that includes audio.</p>}
+          {signedGoogleVideoOnly && <p className="audio-notice prominent" role="status">This link is a video-only YouTube file{videoOnlyItag ? ` (itag ${videoOnlyItag})` : ""}, so playback has picture and no audio. The id in the link is a stream id, not a YouTube video id, and Arc can't turn it back into the original video. Paste the watch or share link to play it with sound. This entry keeps its folder, name, progress, and notes.</p>}
+          {sourceHasNoAudio && !signedGoogleVideoOnly && <p className="audio-notice" role="status">This stream has no audio track. Use the original YouTube link or a stream that includes audio.</p>}
           {isSignedGoogleStream && <form className="jump-form youtube-alternative" onSubmit={replaceWithYouTube}>
-            <label htmlFor="youtube-alternative">Original YouTube link</label>
+            <label htmlFor="youtube-alternative">{signedGoogleVideoOnly ? "YouTube watch link" : "Original YouTube link"}</label>
             <input id="youtube-alternative" placeholder="Paste the YouTube watch link…" value={youtubeReplacement} onChange={event => { setYoutubeReplacement(event.target.value); setReplacementError("") }} />
             <button type="submit" disabled={!youtubeReplacement.trim()}>Use YouTube source</button>
             {replacementError && <span role="alert">{replacementError}</span>}
