@@ -18,4 +18,6 @@ The local Google HLS relay and FFmpeg export need the Node server. GitHub Pages 
 
 Open **AI video analysis** under a video, enter your own [Gemini API key](https://aistudio.google.com/apikey), choose a language, and click **Analyze with Gemini**. The app remembers the key in browser memory until you reload. It is not included in backups or deployment files. The video URL, captions, or selected clip is sent directly to Google's Gemini API when you request analysis and uses your Google quota.
 
-Gemini can analyze supported public YouTube videos from the link. For restricted YouTube videos and other sources, add captions or a local video clip up to 14 MiB. Captions alone cannot verify on-screen actions. Generated notes are saved to the selected video, and timestamps can seek the player when they refer to the full video.
+Gemini can analyze supported public YouTube videos from the link. For restricted YouTube videos and other sources, add captions or a local video file up to 512 MiB. Larger files are temporarily uploaded to Gemini so they can be processed. Captions alone cannot verify on-screen actions. Generated notes are saved to the selected video, and timestamps can seek the player when they refer to the full video.
+
+If a signed Google Video link is silent, use **Original YouTube link** under the player to switch the saved entry to the official video. Its playlist folder, name and progress stay with the entry.

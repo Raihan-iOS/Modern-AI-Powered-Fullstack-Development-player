@@ -40,8 +40,9 @@ export function readLibraryBackup(text: string): Library {
       addedAt: typeof item.addedAt === "number" && Number.isFinite(item.addedAt) ? item.addedAt : 0,
       folderId: typeof item.folderId === "string" && ids.has(item.folderId) ? item.folderId : undefined,
       originalHlsUrl: typeof item.originalHlsUrl === "string" ? parseSourceUrl(item.originalHlsUrl) ?? undefined : undefined,
+      originalMediaUrl: typeof item.originalMediaUrl === "string" ? parseSourceUrl(item.originalMediaUrl) ?? undefined : undefined,
       analysis: record(analysis) && typeof analysis.text === "string" && typeof analysis.createdAt === "number" && Number.isFinite(analysis.createdAt)
-        && (analysis.basis === "video" || analysis.basis === "captions" || analysis.basis === "clip")
+        && (analysis.basis === "video" || analysis.basis === "captions" || analysis.basis === "clip" || analysis.basis === "file")
         ? { text: analysis.text.slice(0, 40000), createdAt: analysis.createdAt, basis: analysis.basis } : undefined,
     }
   })

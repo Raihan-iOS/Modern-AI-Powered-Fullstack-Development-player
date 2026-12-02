@@ -12,6 +12,7 @@ export type PlaylistItem = {
   kind: SourceKind
   addedAt: number
   originalHlsUrl?: string
+  originalMediaUrl?: string
   folderId?: string
   analysis?: VideoAnalysis
 }

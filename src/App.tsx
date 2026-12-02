@@ -12,7 +12,7 @@ import { PlaylistDrawer, type PlaylistFolder, type PlaylistItem, type SourceKind
 import { AnalysisPanel } from "./AnalysisPanel"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
-import { googleHlsDownloadPath, googleHlsPath, isExpiredGoogleVideoUrl, isGoogleVideoHost, parseSourceUrl, youtubeWatchUrlFromStream } from "./source-url"
+import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeVideoOnly, parseSourceUrl, youtubeWatchUrlFromStream } from "./source-url"
 
 type YoutubePlayer = {
   playVideo: () => void; pauseVideo: () => void; seekTo: (time: number, allow: boolean) => void
@@ -87,6 +87,8 @@ export function App() {
   const dirtyProgress = useRef(new Set<string>())
   const receivedLibrary = useRef(false)
   const [analysisKey, setAnalysisKey] = useState("")
+  const [youtubeReplacement, setYoutubeReplacement] = useState("")
+  const [replacementError, setReplacementError] = useState("")
   const [storageError, setStorageError] = useState(false)
   const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => (saved.playlist || []).map(resolveYouTubeSource))
   const [folders, setFolders] = useState<PlaylistFolder[]>(saved.folders || [])
@@ -110,7 +112,10 @@ export function App() {
   const active = playlist.find(x => x.id === activeId) || null
   const finiteDuration = Number.isFinite(duration) && duration > 0 ? duration : 0
   const downloadableHls = active?.originalHlsUrl ?? (active?.kind === "hls" ? active.url : null)
-  const canDownload = active?.kind === "native" || Boolean(downloadableHls && usesGoogleRelay(downloadableHls))
+  const downloadableMedia = active?.originalMediaUrl ?? (active?.kind === "native" ? active.url : null)
+  const canDownload = Boolean(downloadableMedia || (downloadableHls && usesGoogleRelay(downloadableHls)))
+  const isSignedGoogleStream = active && active.kind !== "youtube" && isGoogleVideoHost(new URL(active.url).hostname)
+  const sourceHasNoAudio = active && (videoOnly || isYouTubeVideoOnly(active.url))
   const controlPortal = fullscreen ? stageRef.current : undefined
 
   const wakeControls = useCallback(() => {
@@ -185,7 +190,7 @@ export function App() {
   useEffect(() => {
     hlsRef.current?.destroy(); hlsRef.current = null; ytRef.current?.destroy(); ytRef.current = null
     setPlaying(false); setTime(0); setDuration(0)
-    setScrub(null); setVideoOnly(false); setJumpTime("")
+    setScrub(null); setVideoOnly(false); setJumpTime(""); setYoutubeReplacement(""); setReplacementError("")
     if (!active) return
     if (isExpiredGoogleVideoUrl(active.url)) {
       videoRef.current?.removeAttribute("src")
@@ -217,7 +222,7 @@ export function App() {
               target.setVolume(volume * 100)
               if (muted) target.mute()
               setDuration(target.getDuration() || 0)
-              setMessage(active.originalHlsUrl ? "Playing from the original YouTube source" : "YouTube ready")
+              setMessage(active.originalHlsUrl || active.originalMediaUrl ? "Playing from the original YouTube source" : "YouTube ready")
             },
             onStateChange: ({ data }: { data: number }) => { if (!disposed) setPlaying(data === 1) },
             onError: () => { if (!disposed) setMessage("This video could not play in the embed. Use Watch on YouTube below.") },
@@ -254,7 +259,7 @@ export function App() {
         }
       })
     } else { video.src = playbackUrl; video.load() }
-  }, [active?.id])
+  }, [active?.id, active?.url])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -274,6 +279,18 @@ export function App() {
     const item = resolveYouTubeSource({ id: crypto.randomUUID(), url, title: sourceTitle(url, playlist.length), kind: kindOf(url), addedAt: Date.now(), folderId: destination?.id }, playlist.length)
     if (isExpiredGoogleVideoUrl(item.url)) { setMessage(expiredMessage); return }
     const next = [...playlist, item]; setPlaylist(next); setActiveId(item.id); setInput(""); setDestinationId(undefined); persist(next, item.id); setMessage(`${item.kind.toUpperCase()} source added`)
+  }
+
+  const replaceWithYouTube = (event: FormEvent) => {
+    event.preventDefault()
+    if (!active || active.kind === "youtube") return
+    const url = canonicalYouTubeUrl(youtubeReplacement)
+    if (!url) { setReplacementError("Paste the original YouTube watch or share link."); return }
+    setPlaylist(current => current.map(item => item.id === active.id ? {
+      ...item, url, kind: "youtube",
+      originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
+      originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
+    } : item))
   }
 
   const togglePlay = () => {
@@ -328,9 +345,11 @@ export function App() {
   const togglePip = async () => { const v = videoRef.current; if (!v || active?.kind === "youtube") return; if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await v.requestPictureInPicture() }
   const download = () => {
     if (!active || !canDownload) return
-    if (isExpiredGoogleVideoUrl(downloadableHls ?? active.url)) { setMessage(expiredMessage); return }
+    const original = downloadableHls ?? downloadableMedia
+    if (!original) return
+    if (isExpiredGoogleVideoUrl(original)) { setMessage(expiredMessage); return }
     const link = document.createElement("a")
-    link.href = downloadableHls ? googleHlsDownloadPath(downloadableHls) : active.url
+    link.href = downloadableHls ? googleHlsDownloadPath(original) : original
     link.download = downloadableHls ? "arc-video.mp4" : active.title
     link.target = "_blank"
     link.rel = "noopener noreferrer"
@@ -431,7 +450,7 @@ export function App() {
                 <div className="control-group">
                   <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="rate-button" aria-label={`Playback speed ${rate} times`}><Gauge />{rate}×<ChevronDown /></button></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu" sideOffset={8} align="end"><DropdownMenu.Label>Playback speed</DropdownMenu.Label>{RATES.map(r => <DropdownMenu.Item className="menu-item" key={r} onSelect={() => changeRate(r)}>{r}×{rate === r && <Check />}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
                   <IconButton label="Picture in picture" portal={controlPortal} onClick={togglePip} disabled={active.kind === "youtube"}><PictureInPicture /></IconButton>
-                  <IconButton label={canDownload ? active.originalHlsUrl ? "Download original stream (may be silent)" : "Download video" : "Download unavailable for this source"} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
+                  <IconButton label={canDownload ? (active.originalHlsUrl || active.originalMediaUrl) ? "Download original stream (may be silent)" : "Download video" : "Download unavailable for this source"} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
                   <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
                   <IconButton label={fullscreen ? "Exit fullscreen" : "Fullscreen"} portal={controlPortal} onClick={toggleFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</IconButton>
                 </div>
@@ -443,13 +462,19 @@ export function App() {
             <input id="jump-time" placeholder="1:23.5" value={jumpTime} onChange={event => setJumpTime(event.target.value)} />
             <button type="submit">Go</button>
           </form>}
-          {videoOnly && <p className="audio-notice" role="status">This stream has no audio track. For sound, use the original YouTube link or a stream that includes audio.</p>}
+          {sourceHasNoAudio && <p className="audio-notice" role="status">This stream has no audio track. Use the original YouTube link or a stream that includes audio.</p>}
+          {isSignedGoogleStream && <form className="jump-form youtube-alternative" onSubmit={replaceWithYouTube}>
+            <label htmlFor="youtube-alternative">Original YouTube link</label>
+            <input id="youtube-alternative" placeholder="Paste the YouTube watch link…" value={youtubeReplacement} onChange={event => { setYoutubeReplacement(event.target.value); setReplacementError("") }} />
+            <button type="submit" disabled={!youtubeReplacement.trim()}>Use YouTube source</button>
+            {replacementError && <span role="alert">{replacementError}</span>}
+          </form>}
           {active?.kind === "youtube" && <p className="audio-notice"><a href={active.url} target="_blank" rel="noopener noreferrer">Watch on YouTube</a></p>}
           <div className="statusbar"><div><span className={`status-dot ${active ? "live" : ""}`} />{message}</div>{active && <div className="source-meta"><span>{active.kind === "hls" ? "HLS STREAM" : active.kind === "youtube" ? "YOUTUBE" : "DIRECT MEDIA"}</span><span>•</span><span>{rate}× SPEED</span></div>}</div>
           {storageError && <p className="audio-notice" role="alert">The browser could not save the library. Export a backup from the playlist.</p>}
         </div>
         {active && <AnalysisPanel key={active.id} item={active} apiKey={analysisKey} onKeyChange={setAnalysisKey}
-          youtubeUrl={active.kind === "youtube" && /^[\w-]{11}$/.test(youtubeId(active.url)) ? `https://www.youtube.com/watch?v=${youtubeId(active.url)}` : undefined}
+          youtubeUrl={active.kind === "youtube" ? canonicalYouTubeUrl(active.url) ?? undefined : undefined}
           duration={finiteDuration} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }}
           onSave={(id, analysis) => setPlaylist(current => current.map(item => item.id === id ? { ...item, analysis } : item))} />}
       </section>

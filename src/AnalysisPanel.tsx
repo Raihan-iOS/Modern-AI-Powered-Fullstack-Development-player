@@ -1,10 +1,10 @@
 import { Clock3, FileText, Sparkles } from "lucide-react"
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react"
-import { analyzeVideo, MAX_CLIP_BYTES, type VideoAnalysis } from "./analysis-client"
+import { analyzeVideo, MAX_VIDEO_BYTES, type VideoAnalysis } from "./analysis-client"
 import type { PlaylistItem } from "./PlaylistDrawer"
 
 const MAX_CAPTIONS = 250000
-const evidenceLabels = { video: "From the YouTube video", captions: "From captions only", clip: "From the uploaded clip" }
+const evidenceLabels = { video: "From the YouTube video", captions: "From captions only", clip: "From the uploaded clip", file: "From the uploaded video" }
 
 type Props = {
   item: PlaylistItem
@@ -20,7 +20,9 @@ export function AnalysisPanel({ item, youtubeUrl, apiKey, onKeyChange, onSave, o
   const [captions, setCaptions] = useState("")
   const [language, setLanguage] = useState("English")
   const [clip, setClip] = useState<File>()
+  const [clipOnly, setClipOnly] = useState(false)
   const [pending, setPending] = useState(false)
+  const [stage, setStage] = useState("Analyzing…")
   const [error, setError] = useState("")
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
@@ -33,7 +35,8 @@ export function AnalysisPanel({ item, youtubeUrl, apiKey, onKeyChange, onSave, o
     setPending(true)
     setError("")
     try {
-      const analysis = await analyzeVideo({ key: apiKey.trim(), title: item.title, youtubeUrl, captions, clip, language, signal: controller.signal })
+      setStage("Analyzing…")
+      const analysis = await analyzeVideo({ key: apiKey.trim(), title: item.title, youtubeUrl, captions, clip, clipOnly, onStage: setStage, language, signal: controller.signal })
       if (!controller.signal.aborted) onSave(item.id, analysis)
     } catch (problem) {
       if (!controller.signal.aborted) setError(problem instanceof TypeError ? "Could not reach Gemini. Check your connection and try again." : problem instanceof Error ? problem.message : "Could not analyze this video.")
@@ -47,7 +50,7 @@ export function AnalysisPanel({ item, youtubeUrl, apiKey, onKeyChange, onSave, o
     <summary><Sparkles aria-hidden="true" /><span>AI video analysis</span><small>{item.analysis ? "Summary saved" : "Tutorial notes & chapters"}</small></summary>
     <div className="analysis-content">
       <form className="analysis-form" onSubmit={submit}>
-        <p>{youtubeUrl ? "Analyze the public YouTube video, or provide captions or a short clip if Gemini can't access it." : "Add captions or a short clip to analyze this video."}</p>
+        <p>{youtubeUrl ? "Analyze the current video from its public YouTube link. If Gemini can't access it, add captions or a video file." : "Gemini can't read this playback URL directly. Select the video file or add captions to analyze this playlist entry."}</p>
         <div className="analysis-fields">
           <label>Gemini API key<input type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={event => onKeyChange(event.target.value)} required /></label>
           <label>Summary language<select value={language} onChange={event => setLanguage(event.target.value)}><option>English</option><option>Bangla</option><option>the original language of the tutorial</option></select></label>
@@ -67,10 +70,10 @@ export function AnalysisPanel({ item, youtubeUrl, apiKey, onKeyChange, onSave, o
               setError("")
             } catch { setError("The caption file could not be read.") }
           }} /></label>
-          <label>Video clip (up to 14 MiB)<input type="file" accept="video/*" onChange={event => {
+          <label>Video file (up to 512 MiB)<input type="file" accept="video/*" onChange={event => {
             const file = event.currentTarget.files?.[0]
-            if (file && (file.size > MAX_CLIP_BYTES || !file.type.startsWith("video/"))) {
-              setError("Choose a video clip up to 14 MiB.")
+            if (file && (file.size > MAX_VIDEO_BYTES || !file.type.startsWith("video/"))) {
+              setError("Choose a video file up to 512 MiB.")
               event.currentTarget.value = ""
               setClip(undefined)
               return
@@ -79,10 +82,11 @@ export function AnalysisPanel({ item, youtubeUrl, apiKey, onKeyChange, onSave, o
             setError("")
           }} /></label>
         </div>
+        {clip && <label className="analysis-clip-option"><input type="checkbox" checked={clipOnly} onChange={event => setClipOnly(event.target.checked)} /> This file is an excerpt</label>}
         <div className="analysis-actions">
-          <button type="submit" className="primary-button" disabled={pending || !apiKey.trim() || (!youtubeUrl && !captions.trim() && !clip)}><Sparkles /> {pending ? "Analyzing…" : "Analyze with Gemini"}</button>
+          <button type="submit" className="primary-button" disabled={pending || !apiKey.trim() || (!youtubeUrl && !captions.trim() && !clip)}><Sparkles /> {pending ? stage : "Analyze with Gemini"}</button>
           {pending && <button type="button" className="drawer-button" onClick={() => request.current?.abort()}>Cancel</button>}
-          <span>{clip ? "Analyzing selected clip" : captions.trim() ? "Analyzing captions" : youtubeUrl ? "Analyzing YouTube URL" : "Choose a source"}</span>
+          <span>{clip ? "Source: selected video file" : captions.trim() ? "Source: captions" : youtubeUrl ? "Source: current YouTube video" : "Choose a source"}</span>
         </div>
         {error && <p role="alert" className="analysis-error">{error}</p>}
       </form>

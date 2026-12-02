@@ -203,6 +203,11 @@ kbd { padding: 3px 7px; border: 1px solid var(--border); border-bottom-color: rg
 .analysis-form :is(input, textarea, select) { min-width: 0; width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; color: inherit; background: #0c0d0f; font: inherit; }
 .analysis-form textarea { resize: vertical; }
 .analysis-form input[type=file] { padding: 5px; }
+.analysis-form .analysis-clip-option { display: flex; align-items: center; }
+.analysis-clip-option input[type=checkbox] { width: 16px; min-height: 16px; accent-color: var(--accent); }
+.youtube-alternative input { width: min(300px, 90vw); }
+.youtube-alternative button:disabled { opacity: .45; cursor: default; }
+.youtube-alternative [role=alert] { color: #ffacac; }
 .analysis-form input::file-selector-button { margin-right: 8px; border: 0; border-radius: 5px; padding: 4px 7px; color: inherit; background: #262831; cursor: pointer; }
 .analysis-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .analysis-actions span { color: #b3b6bf; font-size: 13px; }

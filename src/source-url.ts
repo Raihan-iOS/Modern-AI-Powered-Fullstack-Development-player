@@ -30,6 +30,24 @@ export function youtubeWatchUrlFromStream(url: string) {
   return `https://www.youtube.com/watch?v=${videoId}`
 }
 
+export function canonicalYouTubeUrl(input: string) {
+  const url = parseSourceUrl(input)
+  if (!url) return null
+  const { hostname, pathname, searchParams } = new URL(url)
+  const [first, second] = pathname.split("/").filter(Boolean)
+  let id: string | null | undefined
+  if (hostname === "youtu.be") id = first
+  else if (hostname === "youtube.com" || hostname.endsWith(".youtube.com") || hostname === "www.youtube-nocookie.com") {
+    id = first === "watch" ? searchParams.get("v") : ["shorts", "embed", "live"].includes(first) ? second : null
+  }
+  return id && /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null
+}
+
+export function isYouTubeVideoOnly(url: string) {
+  const { hostname, searchParams } = new URL(url)
+  return isGoogleVideoHost(hostname) && searchParams.get("source") === "youtube" && searchParams.get("itag") === "137"
+}
+
 export function googleHlsPath(url: string) {
   return `${googleHlsEndpoint}?url=${encodeURIComponent(url)}`
 }
