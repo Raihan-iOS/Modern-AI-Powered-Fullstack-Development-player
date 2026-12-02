@@ -22,7 +22,8 @@ type YoutubePlayer = {
 
 declare global { interface Window { YT?: { Player: new (node: HTMLElement, options: object) => YoutubePlayer }; onYouTubeIframeAPIReady?: () => void } }
 
-const STORAGE = "arc-player-state-v1"
+const STORAGE = "arc-player-state-v2"
+const LEGACY_STORAGE = "arc-player-state-v1"
 const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8, 10]
 const sample = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 const expiredMessage = "This Google Video link has expired. Paste a fresh stream link or the original YouTube URL."
@@ -80,8 +81,10 @@ function IconButton({ label, onClick, children, disabled = false, active = false
 export function App() {
   const videoRef = useRef<HTMLVideoElement>(null), stageRef = useRef<HTMLDivElement>(null), ytNodeRef = useRef<HTMLDivElement>(null)
   const hlsRef = useRef<Hls | null>(null), ytRef = useRef<YoutubePlayer | null>(null)
-  const saved = useMemo(() => { try { return JSON.parse(localStorage.getItem(STORAGE) || "{}") } catch { return {} } }, [])
+  const saved = useMemo(() => { try { return JSON.parse(localStorage.getItem(STORAGE) ?? localStorage.getItem(LEGACY_STORAGE) ?? "{}") } catch { return {} } }, [])
   const progress = useRef<Record<string, number>>(saved.progress || {})
+  const dirtyProgress = useRef(new Set<string>())
+  const receivedLibrary = useRef(false)
   const [analysisKey, setAnalysisKey] = useState("")
   const [storageError, setStorageError] = useState(false)
   const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => (saved.playlist || []).map(resolveYouTubeSource))
@@ -122,21 +125,58 @@ export function App() {
 
   const persist = useCallback((nextPlaylist = playlist, nextId = activeId) => {
     try {
-      localStorage.setItem(STORAGE, JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, progress: progress.current }))
+      const serialized = JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, progress: progress.current })
+      if (localStorage.getItem(STORAGE) !== serialized) localStorage.setItem(STORAGE, serialized)
+      dirtyProgress.current.clear()
       setStorageError(false)
     } catch { setStorageError(true) }
   }, [playlist, folders, activeId, rate, volume])
 
-  useEffect(() => { persist() }, [persist])
   useEffect(() => {
-    const flush = () => persist()
+    if (receivedLibrary.current) { receivedLibrary.current = false; return }
+    persist()
+  }, [persist])
+  useEffect(() => {
+    const flush = () => {
+      if (!dirtyProgress.current.size) return
+      try {
+        const current = localStorage.getItem(STORAGE)
+        if (!current) { persist(); return }
+        const library = JSON.parse(current)
+        const changed = Object.fromEntries([...dirtyProgress.current].map(id => [id, progress.current[id]]))
+        library.progress = { ...library.progress, ...changed }
+        const serialized = JSON.stringify(library)
+        if (serialized !== current) localStorage.setItem(STORAGE, serialized)
+        dirtyProgress.current.clear()
+        setStorageError(false)
+      } catch { setStorageError(true) }
+    }
     const timer = window.setInterval(flush, 3000)
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage || event.key !== STORAGE || !event.newValue) return
+      try {
+        const library = JSON.parse(event.newValue)
+        const pending = Object.fromEntries([...dirtyProgress.current].map(id => [id, progress.current[id]]))
+        progress.current = { ...library.progress, ...pending }
+        const previous = event.oldValue ? JSON.parse(event.oldValue) : {}
+        const unchanged = ["playlist", "folders", "activeId", "rate", "volume"].every(key => JSON.stringify(previous[key]) === JSON.stringify(library[key]))
+        if (unchanged) return
+        receivedLibrary.current = true
+        setPlaylist(library.playlist)
+        setFolders(library.folders)
+        setActiveId(library.activeId)
+        setRate(library.rate)
+        setVolume(library.volume)
+      } catch { /* Ignore unreadable data. */ }
+    }
     window.addEventListener("pagehide", flush)
-    return () => { window.clearInterval(timer); window.removeEventListener("pagehide", flush) }
+    window.addEventListener("storage", onStorage)
+    return () => { window.clearInterval(timer); window.removeEventListener("pagehide", flush); window.removeEventListener("storage", onStorage) }
   }, [persist])
 
   const recordTime = (id: string, seconds: number) => {
     if (!Number.isFinite(seconds) || seconds < 0) return
+    if (progress.current[id] !== seconds) dirtyProgress.current.add(id)
     progress.current[id] = seconds
     setTime(seconds)
   }
