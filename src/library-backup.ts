@@ -1,5 +1,6 @@
 import type { PlaylistFolder, PlaylistItem } from "./PlaylistDrawer"
 import { parseSourceUrl } from "./source-url"
+import { folderPath } from "./playlist-folders"
 
 type Library = { playlist: PlaylistItem[]; folders: PlaylistFolder[]; activeId: string | null; progress: Record<string, number> }
 
@@ -17,11 +18,15 @@ export function readLibraryBackup(text: string): Library {
     throw new Error("Choose a valid Arc playlist backup.")
   }
   const ids = new Set<string>()
-  const folders = value.folders.map((folder: unknown) => {
+  const folders = value.folders.map((folder: unknown): PlaylistFolder => {
     if (!record(folder) || !validId(folder.id) || typeof folder.name !== "string" || !folder.name.trim() || ids.has(folder.id)) throw new Error("The backup contains an invalid folder.")
+    if (folder.parentId !== undefined && !validId(folder.parentId)) throw new Error("The backup contains an invalid parent folder.")
     ids.add(folder.id)
-    return { id: folder.id, name: folder.name.slice(0, 120) }
+    return { id: folder.id, name: folder.name.slice(0, 120), parentId: folder.parentId }
   })
+  if (folders.some(folder => folder.parentId && folderPath(folders, folder.id)[0]?.parentId)) {
+    throw new Error("The backup contains a circular or missing folder reference.")
+  }
   const videoIds = new Set<string>()
   const playlist = value.playlist.map((item: unknown): PlaylistItem => {
     if (!record(item) || !validId(item.id) || videoIds.has(item.id) || typeof item.url !== "string" || !parseSourceUrl(item.url)

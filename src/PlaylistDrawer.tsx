@@ -1,7 +1,8 @@
 import * as Menu from "@radix-ui/react-dropdown-menu"
 import { ArrowLeft, ChevronRight, CirclePlay, Download, Ellipsis, Film, Folder, FolderInput, FolderPlus, Inbox, Link2, ListVideo, Pause, Pencil, Radio, Trash2, Upload, X } from "lucide-react"
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react"
 import type { VideoAnalysis } from "./analysis-client"
+import { folderPath } from "./playlist-folders"
 
 export type SourceKind = "native" | "hls" | "youtube"
 export type PlaylistItem = {
@@ -14,7 +15,7 @@ export type PlaylistItem = {
   folderId?: string
   analysis?: VideoAnalysis
 }
-export type PlaylistFolder = { id: string; name: string }
+export type PlaylistFolder = { id: string; name: string; parentId?: string }
 
 type Props = {
   open: boolean
@@ -25,17 +26,17 @@ type Props = {
   onClose: () => void
   onSelect: (id: string) => void
   onAddTo: (id: string) => void
-  onCreateFolder: (name: string) => string
+  onCreateFolder: (name: string, parentId?: string) => string
   onRenameFolder: (id: string, name: string) => void
+  onDeleteFolder: (id: string) => void
   onRenameVideo: (id: string, title: string) => void
   onMove: (id: string, folderId?: string) => void
   onRemove: (id: string) => void
-  onClear: () => void
   onExport: () => void
   onImport: (file: File) => Promise<string>
 }
 
-type Editor = { kind: "new" } | { kind: "folder" | "video"; id: string }
+type Editor = { kind: "new"; parentId?: string } | { kind: "folder" | "video"; id: string }
 const sourceIcons = { native: Film, hls: Radio, youtube: CirclePlay }
 const sourceLabels = { native: "Direct media", hls: "HLS stream", youtube: "YouTube" }
 
@@ -48,8 +49,11 @@ export function PlaylistDrawer(props: Props) {
   const [folderId, setFolderId] = useState<string>()
   const [editor, setEditor] = useState<Editor | null>(null)
   const [draft, setDraft] = useState("")
-  const [confirmClear, setConfirmClear] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<string>()
   const folder = folders.find(item => item.id === folderId)
+  const folderToDelete = folders.find(item => item.id === confirmDelete)
+  const path = folderPath(folders, folder?.id)
+  const childFolders = folders.filter(item => item.parentId === folder?.id)
   const visibleItems = items.filter(item => folder ? item.folderId === folder.id : !folders.some(entry => entry.id === item.folderId))
   const nameLabel = editor?.kind === "video" ? "Video title" : "Folder name"
 
@@ -67,13 +71,14 @@ export function PlaylistDrawer(props: Props) {
   }, [editor])
 
   function startEdit(next: Editor, value = "") {
+    setConfirmDelete(undefined)
     setDraft(value)
     setEditor(next)
   }
 
   function close() {
     setEditor(null)
-    setConfirmClear(false)
+    setConfirmDelete(undefined)
     onClose()
   }
 
@@ -81,10 +86,16 @@ export function PlaylistDrawer(props: Props) {
     event.preventDefault()
     const name = draft.trim()
     if (!editor || !name) return
-    if (editor.kind === "new") setFolderId(props.onCreateFolder(name))
+    if (editor.kind === "new") setFolderId(props.onCreateFolder(name, editor.parentId))
     else if (editor.kind === "folder") props.onRenameFolder(editor.id, name)
     else props.onRenameVideo(editor.id, name)
     setEditor(null)
+  }
+
+  function openFolder(id?: string) {
+    setFolderId(id)
+    setEditor(null)
+    setConfirmDelete(undefined)
   }
 
   return (
@@ -101,28 +112,49 @@ export function PlaylistDrawer(props: Props) {
         </header>
 
         <div className="playlist-toolbar">
-          {folder ? <button className="drawer-button" type="button" onClick={() => setFolderId(undefined)}><ArrowLeft /> Library</button> : <span>Library</span>}
-          <button className="drawer-button new-folder" type="button" onClick={() => startEdit({ kind: "new" })}><FolderPlus /> New folder</button>
+          {folder ? <button className="drawer-button" type="button" onClick={() => openFolder(folder.parentId)}><ArrowLeft /> Back</button> : <span>Library</span>}
+          <button className="drawer-button new-folder" type="button" onClick={() => startEdit({ kind: "new", parentId: folder?.id })}><FolderPlus /> {folder ? "New subfolder" : "New folder"}</button>
         </div>
+
+        {folder && <nav className="folder-path" aria-label="Folder path">
+          <button type="button" onClick={() => openFolder()}>Library</button>
+          {path.map(entry => <Fragment key={entry.id}>
+            <ChevronRight aria-hidden="true" />
+            {entry.id === folder.id ? <span aria-current="page">{entry.name}</span> : <button type="button" onClick={() => openFolder(entry.id)}>{entry.name}</button>}
+          </Fragment>)}
+        </nav>}
 
         {editor && <form className="playlist-editor" onSubmit={save}>
           <label htmlFor="playlist-name">{nameLabel}</label>
           <input id="playlist-name" ref={editorInput} value={draft} onChange={event => setDraft(event.target.value)} maxLength={120} required />
           <div>
             <button className="drawer-button" type="button" onClick={() => setEditor(null)}>Cancel</button>
-            <button className="primary-button" type="submit" disabled={!draft.trim()}>{editor.kind === "new" ? "Create folder" : "Save name"}</button>
+            <button className="primary-button" type="submit" disabled={!draft.trim()}>{editor.kind === "new" ? editor.parentId ? "Create subfolder" : "Create folder" : "Save name"}</button>
           </div>
         </form>}
 
+        {folderToDelete && <div className="playlist-editor folder-delete" role="group" aria-labelledby="delete-folder-title">
+          <strong id="delete-folder-title">Delete “{folderToDelete.name}”?</strong>
+          <p>Videos and subfolders will move to {folders.find(entry => entry.id === folderToDelete.parentId)?.name ?? "the library"}.</p>
+          <div>
+            <button className="drawer-button" type="button" onClick={() => setConfirmDelete(undefined)} autoFocus>Cancel</button>
+            <button className="drawer-button remove-menu-item" type="button" onClick={() => {
+              props.onDeleteFolder(folderToDelete.id)
+              openFolder(folderToDelete.parentId)
+            }}>Delete folder</button>
+          </div>
+        </div>}
+
         <div className="playlist-list">
-          {!folder && folders.length > 0 && <section aria-labelledby="folder-heading">
-            <h3 className="list-heading" id="folder-heading">Folders</h3>
-            <ul className="library-list">{folders.map(entry => {
+          {childFolders.length > 0 && <section aria-labelledby="folder-heading">
+            <h3 className="list-heading" id="folder-heading">{folder ? "Subfolders" : "Folders"}</h3>
+            <ul className="library-list">{childFolders.map(entry => {
               const count = items.filter(item => item.folderId === entry.id).length
+              const childCount = folders.filter(item => item.parentId === entry.id).length
               return <li className="library-row" key={entry.id}>
-                <button className="library-row-main" type="button" onClick={() => setFolderId(entry.id)}>
+                <button className="library-row-main" type="button" onClick={() => openFolder(entry.id)}>
                   <span className="library-row-icon folder-icon"><Folder /></span>
-                  <span className="item-copy"><strong>{entry.name}</strong><span>{count} {count === 1 ? "video" : "videos"}</span></span>
+                  <span className="item-copy"><strong>{entry.name}</strong><span>{count} {count === 1 ? "video" : "videos"}{childCount > 0 && ` · ${childCount} ${childCount === 1 ? "subfolder" : "subfolders"}`}</span></span>
                   <ChevronRight className="folder-chevron" />
                 </button>
                 <button className="icon-button" type="button" aria-label={`Rename folder ${entry.name}`} title="Rename folder" onClick={() => startEdit({ kind: "folder", id: entry.id }, entry.name)}><Pencil /></button>
@@ -135,12 +167,13 @@ export function PlaylistDrawer(props: Props) {
               <h3 className="list-heading" id="videos-heading">{folder ? folder.name : "Unfiled videos"}</h3>
               {folder && <div className="folder-actions">
                 <button type="button" className="icon-button" aria-label={`Rename folder ${folder.name}`} title="Rename folder" onClick={() => startEdit({ kind: "folder", id: folder.id }, folder.name)}><Pencil /></button>
+                <button type="button" className="icon-button" aria-label={`Delete folder ${folder.name}`} title="Delete folder" onClick={() => { setEditor(null); setConfirmDelete(folder.id) }}><Trash2 /></button>
                 <button type="button" className="drawer-button" onClick={() => { close(); props.onAddTo(folder.id) }}><Link2 /> Add link here</button>
               </div>}
             </div>
             {visibleItems.length === 0 && <div className="playlist-empty">
               {folder ? <Folder /> : <Inbox />}
-              <p>{folder ? "This folder is empty" : "No unfiled videos"}</p>
+              <p>{folder ? "No videos in this folder" : "No unfiled videos"}</p>
               <span>{folder ? "Use a video's options menu to move it here." : "Links you add to Arc appear here."}</span>
             </div>}
             <ul className="library-list">{visibleItems.map(item => {
@@ -160,7 +193,7 @@ export function PlaylistDrawer(props: Props) {
                         <Menu.SubTrigger className="menu-item"><FolderInput /> Move to folder <ChevronRight className="menu-chevron" /></Menu.SubTrigger>
                         <Menu.SubContent className="menu library-menu" sideOffset={6}>
                           <Menu.Item className="menu-item" disabled={!item.folderId} onSelect={() => props.onMove(item.id)}><Inbox /> Unfiled videos</Menu.Item>
-                          {folders.map(entry => <Menu.Item className="menu-item" key={entry.id} disabled={entry.id === item.folderId} onSelect={() => props.onMove(item.id, entry.id)}><Folder /> {entry.name}</Menu.Item>)}
+                          {folders.map(entry => <Menu.Item className="menu-item" key={entry.id} disabled={entry.id === item.folderId} onSelect={() => props.onMove(item.id, entry.id)}><Folder /> {folderPath(folders, entry.id).map(folder => folder.name).join(" / ")}</Menu.Item>)}
                         </Menu.SubContent>
                       </Menu.Sub>
                       <Menu.Separator className="menu-divider" />
@@ -182,11 +215,10 @@ export function PlaylistDrawer(props: Props) {
             catch (error) { setBackupMessage(error instanceof Error ? error.message : "Could not import the backup.") }
           }} />
           {backupMessage && <p role="status">{backupMessage}</p>}
-          {confirmClear ? <><p>Remove all videos from the playlist?</p><div><button className="drawer-button" type="button" onClick={() => setConfirmClear(false)}>Cancel</button><button className="drawer-button remove-menu-item" type="button" onClick={() => { props.onClear(); setConfirmClear(false) }}>Remove all videos</button></div></> : <div className="backup-actions">
+          <div className="backup-actions">
             <button className="drawer-button" type="button" onClick={props.onExport}><Download /> Export backup</button>
             <button className="drawer-button" type="button" onClick={() => backupInput.current?.click()}><Upload /> Import backup</button>
-            {items.length > 0 && <button className="icon-button" type="button" title="Clear videos" aria-label="Clear videos" onClick={() => setConfirmClear(true)}><Trash2 /></button>}
-          </div>}
+          </div>
         </footer>
       </div>
     </dialog>

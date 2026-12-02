@@ -11,6 +11,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { PlaylistDrawer, type PlaylistFolder, type PlaylistItem, type SourceKind } from "./PlaylistDrawer"
 import { AnalysisPanel } from "./AnalysisPanel"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
+import { removeFolder } from "./playlist-folders"
 import { googleHlsDownloadPath, googleHlsPath, isExpiredGoogleVideoUrl, isGoogleVideoHost, parseSourceUrl, youtubeWatchUrlFromStream } from "./source-url"
 
 type YoutubePlayer = {
@@ -456,18 +457,23 @@ export function App() {
       <PlaylistDrawer open={drawer} items={playlist} folders={folders} activeId={activeId} playing={playing}
         onClose={() => setDrawer(false)} onSelect={setActiveId}
         onAddTo={id => { setDestinationId(id); requestAnimationFrame(() => sourceInput.current?.focus()) }}
-        onCreateFolder={name => {
+        onCreateFolder={(name, parentId) => {
           const id = crypto.randomUUID()
-          setFolders(current => [...current, { id, name }])
+          setFolders(current => [...current, { id, name, parentId }])
           return id
         }}
         onRenameFolder={(id, name) => setFolders(current => current.map(folder => folder.id === id ? { ...folder, name } : folder))}
+        onDeleteFolder={id => {
+          const updated = removeFolder(folders, playlist, id)
+          setFolders(updated.folders)
+          setPlaylist(updated.items)
+          if (destinationId === id) setDestinationId(undefined)
+        }}
         onRenameVideo={(id, title) => setPlaylist(current => current.map(item => item.id === id ? { ...item, title } : item))}
         onMove={(id, folderId) => setPlaylist(current => current.map(item => item.id === id ? { ...item, folderId } : item))}
         onRemove={removeItem}
         onExport={() => downloadLibrary({ playlist, folders, activeId, progress: progress.current })}
-        onImport={importLibrary}
-        onClear={() => { setPlaylist([]); setActiveId(null); persist([], null) }} />
+        onImport={importLibrary} />
     </main>
   </Tooltip.Provider>
 }
