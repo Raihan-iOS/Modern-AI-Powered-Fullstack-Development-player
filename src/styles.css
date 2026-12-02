@@ -95,8 +95,11 @@ kbd { padding: 3px 7px; border: 1px solid var(--border); border-bottom-color: rg
 .jump-form input { width: 96px; }
 .jump-form button { cursor: pointer; }
 .jump-form button:hover { border-color: var(--accent); }
-.audio-notice { margin: 12px 4px 0; color: #bdbfc1; font-size: 14px; }
+.audio-notice { margin: 12px 4px 0; color: #bdbfc1; font-size: 14px; line-height: 1.5; }
+.audio-notice.prominent { padding: 12px 14px; border: 1px solid rgba(223,255,91,.35); border-radius: 10px; background: rgba(223,255,91,.06); color: #f3f4ef; }
 .audio-notice a { color: var(--accent); text-underline-offset: 3px; }
+.unmute-banner { position: absolute; z-index: 7; top: 18px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 16px; border: 0; border-radius: 999px; color: #111; background: var(--accent); font-weight: 600; cursor: pointer; box-shadow: 0 12px 32px rgba(0,0,0,.4); }
+.unmute-banner svg { width: 18px; }
 @media (hover: none) { .video-stage .controls { opacity: 1; transform: none; } }
 .drawer { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; width: min(460px, 100vw); height: 100dvh; max-width: none; max-height: none; color: inherit; border: 0; border-left: 1px solid var(--border); background: #101114; box-shadow: -24px 0 70px #0007; overflow: visible; }
 .drawer[open] { animation: reveal-drawer .2s ease-out; }

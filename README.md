@@ -12,7 +12,7 @@ Set **Settings → Pages → Build and deployment → Source** to **GitHub Actio
 
 To move a playlist from localhost or another browser, open **Playlist → Export backup** in the old instance, then choose **Import backup** on the new site. Keep your backup private because it can contain saved lesson URLs and study notes. Existing entries with matching IDs are kept on import.
 
-The local Google HLS relay and FFmpeg export need the Node server. GitHub Pages is static. On Pages, HLS hosts must allow browser playback directly; compatible signed YouTube links are converted to their original YouTube player URL.
+The local Google HLS relay and FFmpeg export need the Node server. GitHub Pages is static. On Pages, HLS hosts must allow browser playback directly. A signed YouTube link opens in the official player when its id is the recoverable video id. A `videoplayback` link whose id starts with `o-` is only a stream id, so Arc can't map it. Video-only itags such as 137 have no audio until you paste the watch link.
 
 ## AI video analysis
 
@@ -20,4 +20,4 @@ Open **AI video analysis** under a video, enter your own [Gemini API key](https:
 
 Gemini can analyze supported public YouTube videos from the link. For restricted YouTube videos and other sources, add captions or a local video file up to 512 MiB. Larger files are temporarily uploaded to Gemini so they can be processed. Captions alone cannot verify on-screen actions. Generated notes are saved to the selected video, and timestamps can seek the player when they refer to the full video.
 
-If a signed Google Video link is silent, use **Original YouTube link** under the player to switch the saved entry to the official video. Its playlist folder, name and progress stay with the entry.
+If a signed Google Video link is silent, paste the YouTube watch or share link under the player. Arc keeps that entry's folder, name, progress, and notes, and honors a `t=` or `start` time.
