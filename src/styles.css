@@ -68,8 +68,12 @@ body:has(.video-stage[data-expanded="true"]) { overflow: hidden; }
 .slider.volume { width: 74px; }
 .icon-button { display: grid; place-items: center; size: 38px; border: 0; border-radius: 9px; color: #e2e3e2; background: transparent; cursor: pointer; }
 .icon-button:hover, .icon-button.active { background: rgba(255,255,255,.1); }
-.icon-button:disabled { opacity: .32; cursor: not-allowed; }
+.icon-button:disabled, .icon-button[aria-disabled="true"] { opacity: .32; cursor: not-allowed; }
+.captions-control { display: flex; align-items: center; }
+.captions-control .captions-language { width: 28px; }
 .icon-button svg { width: 19px; }
+.icon-button.captions-language svg { width: 14px; height: 14px; }
+.captions-toggle.active, .captions-toggle.active:hover { color: var(--accent); background: rgba(223,255,91,.16); }
 .play-button { display: grid; place-items: center; size: 42px; margin: 0 3px; border: 0; border-radius: 12px; color: #0b0c0c; background: var(--accent); cursor: pointer; }
 .play-button svg { width: 18px; }
 .rate-button { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: 13px; font-weight: 600; }
