@@ -3,13 +3,14 @@ import * as Slider from "@radix-ui/react-slider"
 import * as Tooltip from "@radix-ui/react-tooltip"
 import Hls from "hls.js"
 import {
-  Check, ChevronDown, Download, FastForward, Gauge, Link2, ListVideo, Maximize,
+  Captions, Check, ChevronDown, Download, FastForward, Gauge, Link2, ListVideo, Maximize,
   Minimize, MoreHorizontal, Pause, PictureInPicture, Play, Plus, Rewind,
   RotateCcw, RotateCw, Volume1, Volume2, VolumeX, X,
 } from "lucide-react"
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PlaylistDrawer, type PlaylistFolder, type PlaylistItem, type SourceKind } from "./PlaylistDrawer"
 import { AnalysisPanel } from "./AnalysisPanel"
+import { applyMediaCaptions, applyYoutubeCaptions, captionTracksForMedia, type CaptionTrack, languagesMatch, loadYoutubeCaptionModules, pickCaptionTrack, readYoutubeCaptionTracks, sameCaptionTracks, unloadYoutubeCaptionModules, youtubeCaptionLanguage } from "./captions"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
 import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeHost, isYouTubeVideoOnly, parseSourceUrl, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, youtubeWatchUrlFromStream } from "./source-url"
@@ -19,6 +20,9 @@ type YoutubePlayer = {
   getCurrentTime: () => number; getDuration: () => number; getPlayerState: () => number
   setPlaybackRate: (rate: number) => void; setVolume: (volume: number) => void; mute: () => void
   unMute: () => void; isMuted: () => boolean; destroy: () => void
+  loadModule: (module: string) => void; unloadModule: (module: string) => void
+  getOption: (module: string, option: string) => unknown
+  setOption: (module: string, option: string, value: unknown) => void
 }
 
 declare global { interface Window { YT?: { Player: new (node: HTMLElement, options: object) => YoutubePlayer }; onYouTubeIframeAPIReady?: () => void } }
@@ -95,6 +99,16 @@ export function App() {
   const [videoOnly, setVideoOnly] = useState(false)
   const [jumpTime, setJumpTime] = useState("")
   const [volume, setVolume] = useState(saved.volume ?? 0.85), [muted, setMuted] = useState(false), [rate, setRate] = useState(saved.rate || 1)
+  const [captionsOn, setCaptionsOn] = useState(saved.captionsOn === true)
+  const [captionsLanguage, setCaptionsLanguage] = useState(typeof saved.captionsLanguage === "string" ? saved.captionsLanguage : "")
+  const [captionTracks, setCaptionTracks] = useState<CaptionTrack[]>([])
+  const [captionsResolved, setCaptionsResolved] = useState(false)
+  const [captionChoice, setCaptionChoice] = useState<string | null>(null)
+  const captionsOnRef = useRef(captionsOn), captionsLanguageRef = useRef(captionsLanguage), captionChoiceRef = useRef(captionChoice), captionTracksRef = useRef(captionTracks)
+  captionsOnRef.current = captionsOn
+  captionsLanguageRef.current = captionsLanguage
+  captionChoiceRef.current = captionChoice
+  captionTracksRef.current = captionTracks
   const [soundBlocked, setSoundBlocked] = useState(false)
   const volumeRef = useRef(volume)
   const mutedRef = useRef(muted)
@@ -108,6 +122,14 @@ export function App() {
   const revealTap = useRef(false)
   const [seekFlash, setSeekFlash] = useState<"back" | "forward" | null>(null)
   const active = playlist.find(x => x.id === activeId) || null
+  const captionSourceKey = active ? `${active.id}\0${active.url}` : ""
+  const [captionSource, setCaptionSource] = useState(captionSourceKey)
+  if (captionSource !== captionSourceKey) {
+    setCaptionSource(captionSourceKey)
+    setCaptionTracks([])
+    setCaptionsResolved(false)
+    setCaptionChoice(null)
+  }
   const finiteDuration = Number.isFinite(duration) && duration > 0 ? duration : 0
   const downloadableHls = active?.originalHlsUrl ?? (active?.kind === "hls" ? active.url : null)
   const downloadableMedia = active?.originalMediaUrl ?? (active?.kind === "native" ? active.url : null)
@@ -143,12 +165,12 @@ export function App() {
 
   const persist = useCallback((nextPlaylist = playlist, nextId = activeId) => {
     try {
-      const serialized = JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, progress: progress.current })
+      const serialized = JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, captionsOn, captionsLanguage, progress: progress.current })
       if (localStorage.getItem(STORAGE) !== serialized) localStorage.setItem(STORAGE, serialized)
       dirtyProgress.current.clear()
       setStorageError(false)
     } catch { setStorageError(true) }
-  }, [playlist, folders, activeId, rate, volume])
+  }, [playlist, folders, activeId, rate, volume, captionsOn, captionsLanguage])
 
   useEffect(() => {
     if (receivedLibrary.current) { receivedLibrary.current = false; return }
@@ -177,7 +199,7 @@ export function App() {
         const pending = Object.fromEntries([...dirtyProgress.current].map(id => [id, progress.current[id]]))
         progress.current = { ...library.progress, ...pending }
         const previous = event.oldValue ? JSON.parse(event.oldValue) : {}
-        const unchanged = ["playlist", "folders", "activeId", "rate", "volume"].every(key => JSON.stringify(previous[key]) === JSON.stringify(library[key]))
+        const unchanged = ["playlist", "folders", "activeId", "rate", "volume", "captionsOn", "captionsLanguage"].every(key => JSON.stringify(previous[key]) === JSON.stringify(library[key]))
         if (unchanged) return
         receivedLibrary.current = true
         setPlaylist(library.playlist)
@@ -185,6 +207,8 @@ export function App() {
         setActiveId(library.activeId)
         setRate(library.rate)
         setVolume(library.volume)
+        setCaptionsOn(library.captionsOn === true)
+        setCaptionsLanguage(typeof library.captionsLanguage === "string" ? library.captionsLanguage : "")
       } catch { /* Ignore unreadable data. */ }
     }
     window.addEventListener("pagehide", flush)
@@ -208,6 +232,7 @@ export function App() {
       videoRef.current?.removeAttribute("src")
       videoRef.current?.load()
       setMessage(expiredMessage)
+      setCaptionsResolved(true)
       return
     }
     const savedAt = progress.current[active.id]
@@ -215,11 +240,13 @@ export function App() {
     setTime(resumeAt)
     if (active.kind === "youtube") {
       const id = youtubeVideoId(active.url)
-      if (!id) { setMessage("This YouTube URL is not valid"); return }
+      if (!id) { setMessage("This YouTube URL is not valid"); setCaptionsResolved(true); return }
       const container = ytNodeRef.current
       if (!container) return
       let disposed = false
       let player: YoutubePlayer | null = null
+      let discovered = false
+      let probing = true
       setMessage("Loading YouTube video…")
       const applyAudible = (target: YoutubePlayer) => {
         const level = Math.round((volumeRef.current || 0) * 100)
@@ -227,6 +254,32 @@ export function App() {
         if (mutedRef.current || level === 0) target.mute()
         else target.unMute()
       }
+      const discoverCaptions = () => {
+        if (disposed || discovered || !probing) return
+        const current = ytRef.current
+        if (!current) return
+        loadYoutubeCaptionModules(current)
+        const tracks = readYoutubeCaptionTracks(current)
+        if (!tracks.length) return
+        discovered = true
+        probing = false
+        captionTracksRef.current = tracks
+        setCaptionTracks(existing => sameCaptionTracks(existing, tracks) ? existing : tracks)
+        setCaptionsResolved(true)
+        const chosen = pickCaptionTrack(tracks, captionsLanguageRef.current, captionChoiceRef.current)
+        applyYoutubeCaptions(current, captionsOnRef.current, captionsOnRef.current ? chosen?.language ?? null : null)
+      }
+      const probe = window.setInterval(discoverCaptions, 400)
+      const stopProbing = () => {
+        probing = false
+        if (!disposed && !discovered) {
+          setCaptionsResolved(true)
+          const current = ytRef.current
+          if (current && !captionsOnRef.current) unloadYoutubeCaptionModules(current)
+        }
+      }
+      const giveUp = window.setTimeout(() => { window.clearInterval(probe); stopProbing() }, 12000)
+      let playbackTimer = 0
       const mount = () => {
         if (disposed || player || !window.YT?.Player) return
         const iframe = document.createElement("iframe")
@@ -235,7 +288,10 @@ export function App() {
         iframe.allowFullscreen = true
         iframe.referrerPolicy = "strict-origin-when-cross-origin"
         iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        iframe.src = youtubeEmbedUrl(id, resumeAt, location.origin)
+        const embed = new URL(youtubeEmbedUrl(id, resumeAt, location.origin))
+        embed.searchParams.set("cc_load_policy", captionsOnRef.current ? "1" : "0")
+        if (captionsLanguageRef.current) embed.searchParams.set("cc_lang_pref", captionsLanguageRef.current)
+        iframe.src = embed.toString()
         container.append(iframe)
         player = new window.YT.Player(iframe, {
           events: {
@@ -246,13 +302,20 @@ export function App() {
               if (resumeAt > 0 && Math.abs((target.getCurrentTime() || 0) - resumeAt) > 1) target.seekTo(resumeAt, true)
               setDuration(target.getDuration() || 0)
               setMessage(active.originalHlsUrl || active.originalMediaUrl ? "Playing from the original YouTube source" : "YouTube ready")
+              discoverCaptions()
             },
+            onApiChange: () => discoverCaptions(),
             onStateChange: ({ data, target }: { data: number; target: YoutubePlayer }) => {
               if (disposed) return
               setPlaying(data === 1)
               const forced = data === 1 && Boolean(target.isMuted()) && !mutedRef.current && volumeRef.current > 0
               setSoundBlocked(forced)
               if (forced) setMessage("The browser started this video muted. Use Unmute for sound.")
+              if (data !== 1 || discovered) return
+              probing = true
+              discoverCaptions()
+              window.clearTimeout(playbackTimer)
+              playbackTimer = window.setTimeout(() => { window.clearInterval(probe); stopProbing() }, 8000)
             },
             onError: () => { if (!disposed) setMessage("This video could not play in the embed. Use Watch on YouTube below.") },
           },
@@ -264,6 +327,9 @@ export function App() {
       }
       return () => {
         disposed = true
+        window.clearInterval(probe)
+        window.clearTimeout(giveUp)
+        window.clearTimeout(playbackTimer)
         if (window.onYouTubeIframeAPIReady === mount) delete window.onYouTubeIframeAPIReady
         if (ytRef.current === player) ytRef.current = null
         player?.destroy()
@@ -271,13 +337,57 @@ export function App() {
       }
     }
     const video = videoRef.current; if (!video) return
+    let disposed = false
+    let publishing = false
+    let queuedResolve: boolean | null = null
+    const publishMedia = (resolve: boolean) => {
+      if (disposed) return
+      if (publishing) { queuedResolve = Boolean(queuedResolve || resolve); return }
+      publishing = true
+      const current = videoRef.current
+      if (current) {
+        const tracks = captionTracksForMedia(hlsRef.current, current)
+        if (resolve || tracks.length) setCaptionsResolved(true)
+        captionTracksRef.current = tracks
+        setCaptionTracks(existing => sameCaptionTracks(existing, tracks) ? existing : tracks)
+        const chosen = pickCaptionTrack(tracks, captionsLanguageRef.current, captionChoiceRef.current)
+        applyMediaCaptions(current, hlsRef.current, tracks, captionsOnRef.current, captionsOnRef.current ? chosen : null)
+      }
+      publishing = false
+      if (queuedResolve !== null) {
+        const next = queuedResolve
+        queuedResolve = null
+        publishMedia(next)
+      }
+    }
+    const onTextTrack = () => publishMedia(false)
+    video.textTracks.addEventListener("addtrack", onTextTrack)
+    video.textTracks.addEventListener("removetrack", onTextTrack)
     const playbackUrl = active.kind === "hls" && usesGoogleRelay(active.url) ? googleHlsPath(active.url) : active.url
+    let resolveTimer = 0
+    const release = () => {
+      disposed = true
+      window.clearTimeout(resolveTimer)
+      video.textTracks.removeEventListener("addtrack", onTextTrack)
+      video.textTracks.removeEventListener("removetrack", onTextTrack)
+    }
     if (active.kind === "hls" && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, startPosition: resumeAt || -1 }); hlsRef.current = hls; hls.loadSource(playbackUrl); hls.attachMedia(video)
+      const language = captionsLanguageRef.current
+      const hls = new Hls({
+        enableWorker: true,
+        startPosition: resumeAt || -1,
+        ...(language ? { subtitlePreference: { lang: language } } : {}),
+      })
+      hlsRef.current = hls
+      hls.subtitleDisplay = captionsOnRef.current
+      hls.loadSource(playbackUrl)
+      hls.attachMedia(video)
       hls.on(Hls.Events.BUFFER_CODECS, (_, tracks) => {
         setVideoOnly(Boolean(tracks.video && !tracks.audio && !tracks.audiovideo && hls.audioTracks.length === 0))
       })
       hls.on(Hls.Events.MANIFEST_PARSED, () => setMessage(isYouTubeVideoOnly(active.url) ? "Video-only YouTube stream. Paste the watch link below for sound." : "HLS stream ready"))
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => publishMedia(true))
+      hls.on(Hls.Events.SUBTITLE_TRACKS_CLEARED, () => publishMedia(true))
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal) return
         if (isExpiredGoogleVideoUrl(active.url)) setMessage(expiredMessage)
@@ -287,12 +397,48 @@ export function App() {
           setMessage(`Could not load this HLS stream (${data.details}). Check the link and whether the host allows browser playback.`)
         }
       })
+      resolveTimer = window.setTimeout(() => publishMedia(true), 1200)
     } else {
       if (isYouTubeVideoOnly(active.url)) setMessage("Video-only YouTube stream. Paste the watch link below for sound.")
       video.src = playbackUrl
       video.load()
+      video.addEventListener("loadedmetadata", onTextTrack)
+      resolveTimer = window.setTimeout(() => publishMedia(true), 800)
+      return () => { video.removeEventListener("loadedmetadata", onTextTrack); release() }
     }
+    return release
   }, [active?.id, active?.url])
+
+  useEffect(() => {
+    if (!active) return
+    const chosen = pickCaptionTrack(captionTracks, captionsLanguage, captionChoice)
+    if (active.kind === "youtube") {
+      const player = ytRef.current
+      if (!player || !captionTracks.length) return
+      let cancelled = false
+      const sync = () => {
+        if (cancelled || ytRef.current !== player) return true
+        const enabled = captionsOnRef.current
+        const language = enabled ? pickCaptionTrack(captionTracksRef.current, captionsLanguageRef.current, captionChoiceRef.current)?.language ?? null : null
+        applyYoutubeCaptions(player, enabled, language)
+        if (!enabled) return !youtubeCaptionLanguage(player)
+        return Boolean(language && languagesMatch(youtubeCaptionLanguage(player), language))
+      }
+      if (sync()) return
+      const timer = window.setInterval(() => { if (sync()) window.clearInterval(timer) }, 350)
+      const stop = window.setTimeout(() => window.clearInterval(timer), 6000)
+      return () => { cancelled = true; window.clearInterval(timer); window.clearTimeout(stop) }
+    }
+    const video = videoRef.current
+    if (!video) return
+    applyMediaCaptions(video, hlsRef.current, captionTracks, captionsOn, captionsOn ? chosen : null)
+    const frame = window.requestAnimationFrame(() => {
+      if (videoRef.current !== video) return
+      const next = pickCaptionTrack(captionTracksRef.current, captionsLanguageRef.current, captionChoiceRef.current)
+      applyMediaCaptions(video, hlsRef.current, captionTracksRef.current, captionsOnRef.current, captionsOnRef.current ? next : null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active?.id, active?.kind, captionsOn, captionsLanguage, captionChoice, captionTracks])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -416,6 +562,24 @@ export function App() {
       }
     } else if (videoRef.current) videoRef.current.muted = next
   }
+  const captionsUnavailable = captionsResolved && captionTracks.length === 0
+  const captionsActive = captionsOn && !captionsUnavailable
+  const captionsLabel = captionsUnavailable ? "No subtitles available" : captionsActive ? "Turn off subtitles" : "Turn on subtitles"
+  const preferredCaption = pickCaptionTrack(captionTracks, captionsLanguage, captionChoice)
+  const toggleCaptions = () => {
+    if (captionsUnavailable) return
+    const next = !captionsOn
+    setCaptionsOn(next)
+    if (!next || captionsLanguage || !captionTracks.length) return
+    const picked = pickCaptionTrack(captionTracks, "", null)
+    if (picked?.language) setCaptionsLanguage(picked.language)
+    if (picked) setCaptionChoice(picked.id)
+  }
+  const selectCaption = (track: CaptionTrack) => {
+    setCaptionChoice(track.id)
+    if (track.language) setCaptionsLanguage(track.language)
+    setCaptionsOn(true)
+  }
   const toggleFullscreen = async () => {
     if (expanded) { setExpanded(false); return }
     if (document.fullscreenElement === stageRef.current) { await document.exitFullscreen(); return }
@@ -461,7 +625,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (drawer) return
       if (fullscreen) wakeControls()
-      if (e.defaultPrevented || (e.target as HTMLElement).closest("input, textarea, [role=slider], [role=menu], [contenteditable=true]")) return
+      if (e.defaultPrevented || (e.target as HTMLElement).closest("input, textarea, select, [role=slider], [role=menu], [contenteditable=true]")) return
       if (expanded && e.key === "Escape") { setExpanded(false); return }
       if (e.code === "Space" && (e.target as HTMLElement).closest("button")) return
       if (e.code === "Space" || e.key.toLowerCase() === "k") { e.preventDefault(); togglePlay() }
@@ -469,6 +633,7 @@ export function App() {
       else if (e.key === "ArrowRight" || e.key.toLowerCase() === "l") seek(5)
       else if (e.key.toLowerCase() === "f") toggleFullscreen()
       else if (e.key.toLowerCase() === "m") toggleMute()
+      else if (e.key.toLowerCase() === "c" && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); toggleCaptions() }
     }
     document.addEventListener("fullscreenchange", onFull); window.addEventListener("keydown", onKey)
     return () => { document.removeEventListener("fullscreenchange", onFull); window.removeEventListener("keydown", onKey) }
@@ -533,10 +698,29 @@ export function App() {
               <div className="control-row">
                 <div className="control-group"><IconButton label="Back 5 seconds" onClick={() => seek(-5)}><span className="seek-icon"><RotateCcw /><span>5</span></span></IconButton><button className="play-button" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><IconButton label="Forward 5 seconds" onClick={() => seek(5)}><span className="seek-icon"><RotateCw /><span>5</span></span></IconButton><div className="volume-control"><IconButton label={effectivelyMuted ? "Unmute" : "Mute"} onClick={toggleMute}>{effectivelyMuted || volume === 0 ? <VolumeX /> : volume < .5 ? <Volume1 /> : <Volume2 />}</IconButton><Slider.Root className="slider volume" min={0} max={1} step={0.01} value={[effectivelyMuted ? 0 : volume]} onValueChange={v => changeVolume(v[0])}><Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track><Slider.Thumb className="slider-thumb" aria-label="Volume" /></Slider.Root></div></div>
                 <div className="control-group">
+                  <div className="captions-control">
+                    <Tooltip.Root>
+                      <Tooltip.Trigger asChild>
+                        <button type="button" className={`icon-button captions-toggle${captionsActive ? " active" : ""}`} aria-label={captionsLabel} aria-pressed={captionsActive} aria-keyshortcuts="c" aria-disabled={captionsUnavailable || undefined} onClick={toggleCaptions}><Captions /></button>
+                      </Tooltip.Trigger>
+                      <Tooltip.Portal container={controlPortal}><Tooltip.Content className="tooltip" sideOffset={8}>{captionsLabel}<Tooltip.Arrow className="tooltip-arrow" /></Tooltip.Content></Tooltip.Portal>
+                    </Tooltip.Root>
+                    {captionTracks.length > 1 && <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild>
+                        <button type="button" className="icon-button captions-language" aria-label="Subtitle language"><ChevronDown /></button>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Portal container={controlPortal}>
+                        <DropdownMenu.Content className="menu captions-menu" side="top" sideOffset={8} align="end">
+                          <DropdownMenu.Label>Subtitles</DropdownMenu.Label>
+                          {captionTracks.map(track => <DropdownMenu.Item className="menu-item" key={track.id} onSelect={() => selectCaption(track)}>{track.label}{captionsActive && preferredCaption?.id === track.id && <Check />}</DropdownMenu.Item>)}
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Root>}
+                  </div>
                   <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="rate-button" aria-label={`Playback speed ${rate} times`}><Gauge />{rate}×<ChevronDown /></button></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu" sideOffset={8} align="end"><DropdownMenu.Label>Playback speed</DropdownMenu.Label>{RATES.map(r => <DropdownMenu.Item className="menu-item" key={r} onSelect={() => changeRate(r)}>{r}×{rate === r && <Check />}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
                   <IconButton label="Picture in picture" portal={controlPortal} onClick={togglePip} disabled={active.kind === "youtube"}><PictureInPicture /></IconButton>
                   <IconButton label={downloadLabel} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
-                  <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
+                  <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div><div className="shortcut"><span>Subtitles</span><kbd>C</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
                   <IconButton label={fullscreen ? "Exit fullscreen" : "Fullscreen"} portal={controlPortal} onClick={toggleFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</IconButton>
                 </div>
               </div>
