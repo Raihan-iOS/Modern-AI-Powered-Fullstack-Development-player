@@ -1,0 +1,433 @@
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu"
+import * as Slider from "@radix-ui/react-slider"
+import * as Tooltip from "@radix-ui/react-tooltip"
+import Hls from "hls.js"
+import {
+  Check, ChevronDown, Download, FastForward, Gauge, Link2, ListVideo, Maximize,
+  Minimize, MoreHorizontal, Pause, PictureInPicture, Play, Plus, Rewind,
+  RotateCcw, RotateCw, Volume1, Volume2, VolumeX, X,
+} from "lucide-react"
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { PlaylistDrawer, type PlaylistFolder, type PlaylistItem, type SourceKind } from "./PlaylistDrawer"
+import { AnalysisPanel } from "./AnalysisPanel"
+import { downloadLibrary, readLibraryBackup } from "./library-backup"
+import { googleHlsDownloadPath, googleHlsPath, isExpiredGoogleVideoUrl, isGoogleVideoHost, parseSourceUrl, youtubeWatchUrlFromStream } from "./source-url"
+
+type YoutubePlayer = {
+  playVideo: () => void; pauseVideo: () => void; seekTo: (time: number, allow: boolean) => void
+  getCurrentTime: () => number; getDuration: () => number; getPlayerState: () => number
+  setPlaybackRate: (rate: number) => void; setVolume: (volume: number) => void; mute: () => void
+  unMute: () => void; isMuted: () => boolean; destroy: () => void
+}
+
+declare global { interface Window { YT?: { Player: new (node: HTMLElement, options: object) => YoutubePlayer }; onYouTubeIframeAPIReady?: () => void } }
+
+const STORAGE = "arc-player-state-v1"
+const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8, 10]
+const sample = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+const expiredMessage = "This Google Video link has expired. Paste a fresh stream link or the original YouTube URL."
+
+function usesGoogleRelay(url: string) {
+  return isGoogleVideoHost(new URL(url).hostname)
+    && ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
+}
+
+function kindOf(url: string): SourceKind {
+  const { hostname, pathname } = new URL(url)
+  if (hostname === "youtu.be" || hostname === "youtube.com" || hostname.endsWith(".youtube.com")) return "youtube"
+  if (/\.m3u8$/i.test(pathname) || /manifest\/hls/i.test(pathname)) return "hls"
+  return "native"
+}
+
+function youtubeId(url: string) {
+  try {
+    const u = new URL(url)
+    if (u.hostname.includes("youtu.be")) return u.pathname.slice(1).split("/")[0]
+    if (u.pathname.includes("/shorts/") || u.pathname.includes("/embed/")) return u.pathname.split("/")[2]
+    return u.searchParams.get("v") || ""
+  } catch { return "" }
+}
+
+function formatTime(value: number) {
+  if (!Number.isFinite(value)) return "0:00"
+  const h = Math.floor(value / 3600), m = Math.floor((value % 3600) / 60), s = Math.floor(value % 60)
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`
+}
+
+function sourceTitle(url: string, index: number) {
+  if (kindOf(url) === "youtube") return `YouTube video ${index + 1}`
+  try { return decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || `Untitled stream ${index + 1}`) }
+  catch { return `Untitled stream ${index + 1}` }
+}
+
+function resolveYouTubeSource(item: PlaylistItem, index: number): PlaylistItem {
+  if (item.kind === "youtube") return item
+  const watchUrl = youtubeWatchUrlFromStream(item.url)
+  if (!watchUrl) return item
+  return {
+    ...item,
+    url: watchUrl,
+    kind: "youtube",
+    title: sourceTitle(watchUrl, index),
+    originalHlsUrl: item.kind === "hls" ? item.url : undefined,
+  }
+}
+
+function IconButton({ label, onClick, children, disabled = false, active = false, portal }: { label: string; onClick?: () => void; children: React.ReactNode; disabled?: boolean; active?: boolean; portal?: HTMLElement | null }) {
+  return <Tooltip.Root><Tooltip.Trigger asChild><button className={`icon-button ${active ? "active" : ""}`} aria-label={label} onClick={onClick} disabled={disabled}>{children}</button></Tooltip.Trigger><Tooltip.Portal container={portal}><Tooltip.Content className="tooltip" sideOffset={8}>{label}<Tooltip.Arrow className="tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+}
+
+export function App() {
+  const videoRef = useRef<HTMLVideoElement>(null), stageRef = useRef<HTMLDivElement>(null), ytNodeRef = useRef<HTMLDivElement>(null)
+  const hlsRef = useRef<Hls | null>(null), ytRef = useRef<YoutubePlayer | null>(null)
+  const saved = useMemo(() => { try { return JSON.parse(localStorage.getItem(STORAGE) || "{}") } catch { return {} } }, [])
+  const progress = useRef<Record<string, number>>(saved.progress || {})
+  const [analysisKey, setAnalysisKey] = useState("")
+  const [storageError, setStorageError] = useState(false)
+  const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => (saved.playlist || []).map(resolveYouTubeSource))
+  const [folders, setFolders] = useState<PlaylistFolder[]>(saved.folders || [])
+  const [destinationId, setDestinationId] = useState<string>()
+  const sourceInput = useRef<HTMLInputElement>(null)
+  const destination = folders.find(folder => folder.id === destinationId)
+  const [activeId, setActiveId] = useState<string | null>(saved.activeId || null)
+  const [input, setInput] = useState("")
+  const [playing, setPlaying] = useState(false), [time, setTime] = useState(0), [duration, setDuration] = useState(0)
+  const [scrub, setScrub] = useState<number | null>(null)
+  const [videoOnly, setVideoOnly] = useState(false)
+  const [jumpTime, setJumpTime] = useState("")
+  const [volume, setVolume] = useState(saved.volume ?? 0.85), [muted, setMuted] = useState(false), [rate, setRate] = useState(saved.rate || 1)
+  const [drawer, setDrawer] = useState(false), [nativeFullscreen, setNativeFullscreen] = useState(false), [message, setMessage] = useState("Ready for a link")
+  const [expanded, setExpanded] = useState(false)
+  const fullscreen = nativeFullscreen || expanded
+  const [controlsIdle, setControlsIdle] = useState(false)
+  const controlsTimer = useRef<number | undefined>(undefined)
+  const revealTap = useRef(false)
+  const [seekFlash, setSeekFlash] = useState<"back" | "forward" | null>(null)
+  const active = playlist.find(x => x.id === activeId) || null
+  const finiteDuration = Number.isFinite(duration) && duration > 0 ? duration : 0
+  const downloadableHls = active?.originalHlsUrl ?? (active?.kind === "hls" ? active.url : null)
+  const canDownload = active?.kind === "native" || Boolean(downloadableHls && usesGoogleRelay(downloadableHls))
+  const controlPortal = fullscreen ? stageRef.current : undefined
+
+  const wakeControls = useCallback(() => {
+    window.clearTimeout(controlsTimer.current)
+    setControlsIdle(false)
+    if (fullscreen && playing) controlsTimer.current = window.setTimeout(() => setControlsIdle(true), 2500)
+  }, [fullscreen, playing])
+
+  useEffect(() => {
+    wakeControls()
+    return () => window.clearTimeout(controlsTimer.current)
+  }, [wakeControls])
+
+  const persist = useCallback((nextPlaylist = playlist, nextId = activeId) => {
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, progress: progress.current }))
+      setStorageError(false)
+    } catch { setStorageError(true) }
+  }, [playlist, folders, activeId, rate, volume])
+
+  useEffect(() => { persist() }, [persist])
+  useEffect(() => {
+    const flush = () => persist()
+    const timer = window.setInterval(flush, 3000)
+    window.addEventListener("pagehide", flush)
+    return () => { window.clearInterval(timer); window.removeEventListener("pagehide", flush) }
+  }, [persist])
+
+  const recordTime = (id: string, seconds: number) => {
+    if (!Number.isFinite(seconds) || seconds < 0) return
+    progress.current[id] = seconds
+    setTime(seconds)
+  }
+
+  useEffect(() => {
+    hlsRef.current?.destroy(); hlsRef.current = null; ytRef.current?.destroy(); ytRef.current = null
+    setPlaying(false); setTime(0); setDuration(0)
+    setScrub(null); setVideoOnly(false); setJumpTime("")
+    if (!active) return
+    if (isExpiredGoogleVideoUrl(active.url)) {
+      videoRef.current?.removeAttribute("src")
+      videoRef.current?.load()
+      setMessage(expiredMessage)
+      return
+    }
+    const resumeAt = progress.current[active.id] || 0
+    setTime(resumeAt)
+    if (active.kind === "youtube") {
+      const id = youtubeId(active.url)
+      if (!id) { setMessage("This YouTube URL is not valid"); return }
+      const container = ytNodeRef.current
+      if (!container) return
+      let disposed = false
+      let player: YoutubePlayer | null = null
+      setMessage("Loading YouTube video…")
+      const mount = () => {
+        if (disposed || player || !window.YT?.Player) return
+        const host = document.createElement("div")
+        container.append(host)
+        player = new window.YT.Player(host, {
+          videoId: id,
+          playerVars: { controls: 0, rel: 0, playsinline: 1, start: Math.floor(resumeAt), origin: location.origin },
+          events: {
+            onReady: ({ target }: { target: YoutubePlayer }) => {
+              if (disposed) return
+              ytRef.current = target
+              target.setVolume(volume * 100)
+              if (muted) target.mute()
+              setDuration(target.getDuration() || 0)
+              setMessage(active.originalHlsUrl ? "Playing from the original YouTube source" : "YouTube ready")
+            },
+            onStateChange: ({ data }: { data: number }) => { if (!disposed) setPlaying(data === 1) },
+            onError: () => { if (!disposed) setMessage("This video could not play in the embed. Use Watch on YouTube below.") },
+          },
+        })
+      }
+      if (window.YT?.Player) mount(); else {
+        window.onYouTubeIframeAPIReady = mount
+        if (!document.querySelector("script[src*='youtube.com/iframe_api']")) { const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s) }
+      }
+      return () => {
+        disposed = true
+        if (window.onYouTubeIframeAPIReady === mount) delete window.onYouTubeIframeAPIReady
+        if (ytRef.current === player) ytRef.current = null
+        player?.destroy()
+        container.replaceChildren()
+      }
+    }
+    const video = videoRef.current; if (!video) return
+    const playbackUrl = active.kind === "hls" && usesGoogleRelay(active.url) ? googleHlsPath(active.url) : active.url
+    if (active.kind === "hls" && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true, startPosition: resumeAt || -1 }); hlsRef.current = hls; hls.loadSource(playbackUrl); hls.attachMedia(video)
+      hls.on(Hls.Events.BUFFER_CODECS, (_, tracks) => {
+        setVideoOnly(Boolean(tracks.video && !tracks.audio && !tracks.audiovideo && hls.audioTracks.length === 0))
+      })
+      hls.on(Hls.Events.MANIFEST_PARSED, () => setMessage("HLS stream ready"))
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (!data.fatal) return
+        if (isExpiredGoogleVideoUrl(active.url)) setMessage(expiredMessage)
+        else if (data.response?.code === 401 || data.response?.code === 403) {
+          setMessage("The stream server denied access. Try a fresh stream link or the original video page URL.")
+        } else {
+          setMessage(`Could not load this HLS stream (${data.details}). Check the link and whether the host allows browser playback.`)
+        }
+      })
+    } else { video.src = playbackUrl; video.load() }
+  }, [active?.id])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (active?.kind !== "youtube" || !ytRef.current) return
+      const pos = ytRef.current.getCurrentTime()
+      if (pos > 0 || !progress.current[active.id]) recordTime(active.id, pos)
+      setDuration(ytRef.current.getDuration() || 0)
+    }, 500)
+    return () => clearInterval(timer)
+  }, [active?.id])
+
+  const addSource = (event: FormEvent) => {
+    event.preventDefault()
+    if (!input.trim()) return
+    const url = parseSourceUrl(input)
+    if (!url) { setMessage("Paste a complete HTTP or HTTPS video link."); return }
+    const item = resolveYouTubeSource({ id: crypto.randomUUID(), url, title: sourceTitle(url, playlist.length), kind: kindOf(url), addedAt: Date.now(), folderId: destination?.id }, playlist.length)
+    if (isExpiredGoogleVideoUrl(item.url)) { setMessage(expiredMessage); return }
+    const next = [...playlist, item]; setPlaylist(next); setActiveId(item.id); setInput(""); setDestinationId(undefined); persist(next, item.id); setMessage(`${item.kind.toUpperCase()} source added`)
+  }
+
+  const togglePlay = () => {
+    if (!active) return
+    if (!playing && isExpiredGoogleVideoUrl(active.url)) { setMessage(expiredMessage); return }
+    if (active.kind === "youtube") { playing ? ytRef.current?.pauseVideo() : ytRef.current?.playVideo() }
+    else { const v = videoRef.current; if (!v) return; playing ? v.pause() : v.play().catch(() => setMessage("Playback was blocked by the browser")) }
+  }
+  const seek = (delta: number) => {
+    if (!active) return; const target = Math.max(0, Math.min(duration || Infinity, time + delta))
+    active.kind === "youtube" ? ytRef.current?.seekTo(target, true) : videoRef.current && (videoRef.current.currentTime = target)
+    recordTime(active.id, target); setSeekFlash(delta < 0 ? "back" : "forward"); window.setTimeout(() => setSeekFlash(null), 450)
+  }
+  const seekTo = (target: number) => {
+    if (!active) return
+    if (active.kind === "youtube") ytRef.current?.seekTo(target, true)
+    else if (videoRef.current) videoRef.current.currentTime = target
+    recordTime(active.id, target)
+  }
+
+  const importLibrary = async (file: File) => {
+    if (file.size > 10 * 1024 * 1024) throw new Error("The backup is larger than 10 MiB.")
+    const backup = readLibraryBackup(await file.text())
+    setFolders(current => [...current, ...backup.folders.filter(folder => !current.some(entry => entry.id === folder.id))])
+    setPlaylist(current => [...current, ...backup.playlist.filter(item => !current.some(entry => entry.id === item.id)).map(resolveYouTubeSource)])
+    progress.current = { ...backup.progress, ...progress.current }
+    setActiveId(current => current ?? backup.activeId ?? backup.playlist[0]?.id ?? null)
+    return "Backup imported. Existing entries were kept."
+  }
+  const changeRate = (next: number) => { setRate(next); if (active?.kind === "youtube") ytRef.current?.setPlaybackRate(next); else if (videoRef.current) videoRef.current.playbackRate = next }
+  const changeVolume = (next: number) => {
+    setVolume(next); setMuted(next === 0)
+    if (active?.kind === "youtube") {
+      ytRef.current?.setVolume(next * 100)
+      if (next > 0) ytRef.current?.unMute()
+    } else if (videoRef.current) {
+      videoRef.current.volume = next
+      videoRef.current.muted = next === 0
+    }
+  }
+  const toggleMute = () => { const next = !muted; setMuted(next); if (active?.kind === "youtube") next ? ytRef.current?.mute() : ytRef.current?.unMute(); else if (videoRef.current) videoRef.current.muted = next }
+  const toggleFullscreen = async () => {
+    if (expanded) { setExpanded(false); return }
+    if (document.fullscreenElement === stageRef.current) { await document.exitFullscreen(); return }
+    try {
+      if (!stageRef.current?.requestFullscreen) { setExpanded(true); return }
+      await stageRef.current.requestFullscreen()
+    } catch {
+      setExpanded(true)
+    }
+  }
+  const togglePip = async () => { const v = videoRef.current; if (!v || active?.kind === "youtube") return; if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await v.requestPictureInPicture() }
+  const download = () => {
+    if (!active || !canDownload) return
+    if (isExpiredGoogleVideoUrl(downloadableHls ?? active.url)) { setMessage(expiredMessage); return }
+    const link = document.createElement("a")
+    link.href = downloadableHls ? googleHlsDownloadPath(downloadableHls) : active.url
+    link.download = downloadableHls ? "arc-video.mp4" : active.title
+    link.target = "_blank"
+    link.rel = "noopener noreferrer"
+    link.click()
+  }
+  const jumpToTime = (event: FormEvent) => {
+    event.preventDefault()
+    const value = jumpTime.trim()
+    if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(value)) {
+      setMessage("Enter a time such as 1:23.5 or 83.5 seconds without the unit.")
+      return
+    }
+    const target = value.split(":").reduce((total, part) => total * 60 + Number(part), 0)
+    if (!Number.isFinite(target) || target > finiteDuration) {
+      setMessage("That time is beyond the end of the video.")
+      return
+    }
+    seekTo(target)
+    setJumpTime("")
+  }
+  const removeItem = (id: string) => { const next = playlist.filter(x => x.id !== id); setPlaylist(next); if (activeId === id) setActiveId(next[0]?.id || null); persist(next, activeId === id ? next[0]?.id || null : activeId) }
+
+  useEffect(() => {
+    const onFull = () => setNativeFullscreen(document.fullscreenElement === stageRef.current)
+    const onKey = (e: KeyboardEvent) => {
+      if (drawer) return
+      if (fullscreen) wakeControls()
+      if (e.defaultPrevented || (e.target as HTMLElement).closest("input, textarea, [role=slider], [role=menu], [contenteditable=true]")) return
+      if (expanded && e.key === "Escape") { setExpanded(false); return }
+      if (e.code === "Space" && (e.target as HTMLElement).closest("button")) return
+      if (e.code === "Space" || e.key.toLowerCase() === "k") { e.preventDefault(); togglePlay() }
+      else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "j") seek(-5)
+      else if (e.key === "ArrowRight" || e.key.toLowerCase() === "l") seek(5)
+      else if (e.key.toLowerCase() === "f") toggleFullscreen()
+      else if (e.key.toLowerCase() === "m") toggleMute()
+    }
+    document.addEventListener("fullscreenchange", onFull); window.addEventListener("keydown", onKey)
+    return () => { document.removeEventListener("fullscreenchange", onFull); window.removeEventListener("keydown", onKey) }
+  })
+
+  return <Tooltip.Provider delayDuration={350}>
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand"><div className="brand-mark"><Play fill="currentColor" /></div><div><strong>ARC</strong><span>SMART PLAYER</span></div></div>
+        <form className="source-form" onSubmit={addSource}>
+          <Link2 className="source-link-icon" aria-hidden="true" />
+          <input ref={sourceInput} aria-label="Video URL" placeholder={destination ? `Add to ${destination.name}…` : "Paste a video, HLS, or YouTube URL…"} value={input} onChange={e => setInput(e.target.value)} />
+          {destination && <button className="icon-button destination-cancel" type="button" aria-label={`Cancel adding to ${destination.name}`} title={`Adding to ${destination.name}`} onClick={() => setDestinationId(undefined)}><X /></button>}
+          <button className="primary-button" type="submit"><Plus />Add source</button>
+        </form>
+        <button className="playlist-button" aria-label="Playlist" aria-haspopup="dialog" onClick={() => setDrawer(true)}><ListVideo /><span>Playlist</span>{playlist.length > 0 && <b>{playlist.length}</b>}</button>
+      </header>
+
+      <section className="workspace">
+        <div className="stage-wrap">
+          <div className="ambient" />
+          <div ref={stageRef} className={`video-stage ${active ? "has-source" : ""}`} data-expanded={expanded} data-controls-idle={controlsIdle}
+            onPointerMove={event => { if (fullscreen && event.pointerType !== "touch") wakeControls() }}
+            onPointerDownCapture={event => {
+              revealTap.current = fullscreen && controlsIdle && event.pointerType === "touch"
+              if (fullscreen) wakeControls()
+            }}
+            onClickCapture={event => {
+              if (revealTap.current) { revealTap.current = false; event.stopPropagation() }
+            }}>
+            {!active && <div className="empty-state"><div className="empty-icon"><Play fill="currentColor" /></div><h1>Open a video</h1><p>Paste a YouTube link, an HLS stream, or a direct video URL.</p><button className="demo-button" onClick={() => { setInput(sample); sourceInput.current?.focus() }}>Try a demo stream</button></div>}
+            {active?.kind === "youtube" ? <div className="youtube-frame" ref={ytNodeRef} /> : active && <video key={active.id} ref={videoRef} playsInline
+              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+              onTimeUpdate={event => { if (event.currentTarget.readyState > 0) recordTime(active.id, event.currentTarget.currentTime) }}
+              onDurationChange={event => setDuration(event.currentTarget.duration)}
+              onLoadedMetadata={event => {
+                const video = event.currentTarget
+                const resumeAt = progress.current[active.id]
+                if (resumeAt && Number.isFinite(video.duration) && resumeAt < video.duration) video.currentTime = resumeAt
+                video.volume = volume
+                video.muted = muted
+                video.playbackRate = rate
+                setDuration(video.duration)
+                setMessage("Video ready")
+              }} onError={() => setMessage("This source could not be loaded. It may be expired or blocked by CORS.")} />}
+            {active && <div className="click-grid"><button aria-label="Go back 5 seconds" onClick={() => seek(-5)} /><button aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} /><button aria-label="Go forward 5 seconds" onClick={() => seek(5)} /></div>}
+            {seekFlash && <div className={`seek-flash ${seekFlash}`}><div>{seekFlash === "back" ? <Rewind /> : <FastForward />}<span>5 SEC</span></div></div>}
+            {active && !playing && <button className="center-play" onClick={togglePlay} aria-label="Play"><Play fill="currentColor" /></button>}
+            {active && <div className="controls">
+              <div className="progress-row">
+                <span>{formatTime(scrub ?? time)}</span>
+                <Slider.Root className="slider progress" min={0} max={finiteDuration || 1} step={0.1}
+                  disabled={!finiteDuration} value={[Math.min(scrub ?? time, finiteDuration)]}
+                  onValueChange={([value]) => setScrub(value)}
+                  onValueCommit={([value]) => { seekTo(value); setScrub(null) }}>
+                  <Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track>
+                  <Slider.Thumb className="slider-thumb" aria-label="Playback position" aria-valuetext={`${(scrub ?? time).toFixed(1)} seconds`} />
+                </Slider.Root>
+                <span>{finiteDuration ? formatTime(finiteDuration) : "–"}</span>
+              </div>
+              <div className="control-row">
+                <div className="control-group"><IconButton label="Back 5 seconds" onClick={() => seek(-5)}><span className="seek-icon"><RotateCcw /><span>5</span></span></IconButton><button className="play-button" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><IconButton label="Forward 5 seconds" onClick={() => seek(5)}><span className="seek-icon"><RotateCw /><span>5</span></span></IconButton><div className="volume-control"><IconButton label={muted ? "Unmute" : "Mute"} onClick={toggleMute}>{muted || volume === 0 ? <VolumeX /> : volume < .5 ? <Volume1 /> : <Volume2 />}</IconButton><Slider.Root className="slider volume" min={0} max={1} step={0.01} value={[muted ? 0 : volume]} onValueChange={v => changeVolume(v[0])}><Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track><Slider.Thumb className="slider-thumb" aria-label="Volume" /></Slider.Root></div></div>
+                <div className="control-group">
+                  <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="rate-button" aria-label={`Playback speed ${rate} times`}><Gauge />{rate}×<ChevronDown /></button></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu" sideOffset={8} align="end"><DropdownMenu.Label>Playback speed</DropdownMenu.Label>{RATES.map(r => <DropdownMenu.Item className="menu-item" key={r} onSelect={() => changeRate(r)}>{r}×{rate === r && <Check />}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
+                  <IconButton label="Picture in picture" portal={controlPortal} onClick={togglePip} disabled={active.kind === "youtube"}><PictureInPicture /></IconButton>
+                  <IconButton label={canDownload ? active.originalHlsUrl ? "Download original stream (may be silent)" : "Download video" : "Download unavailable for this source"} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
+                  <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
+                  <IconButton label={fullscreen ? "Exit fullscreen" : "Fullscreen"} portal={controlPortal} onClick={toggleFullscreen}>{fullscreen ? <Minimize /> : <Maximize />}</IconButton>
+                </div>
+              </div>
+            </div>}
+          </div>
+          {active && finiteDuration > 0 && <form className="jump-form" onSubmit={jumpToTime}>
+            <label htmlFor="jump-time">Jump to time</label>
+            <input id="jump-time" placeholder="1:23.5" value={jumpTime} onChange={event => setJumpTime(event.target.value)} />
+            <button type="submit">Go</button>
+          </form>}
+          {videoOnly && <p className="audio-notice" role="status">This stream has no audio track. For sound, use the original YouTube link or a stream that includes audio.</p>}
+          {active?.kind === "youtube" && <p className="audio-notice"><a href={active.url} target="_blank" rel="noopener noreferrer">Watch on YouTube</a></p>}
+          <div className="statusbar"><div><span className={`status-dot ${active ? "live" : ""}`} />{message}</div>{active && <div className="source-meta"><span>{active.kind === "hls" ? "HLS STREAM" : active.kind === "youtube" ? "YOUTUBE" : "DIRECT MEDIA"}</span><span>•</span><span>{rate}× SPEED</span></div>}</div>
+          {storageError && <p className="audio-notice" role="alert">The browser could not save the library. Export a backup from the playlist.</p>}
+        </div>
+        {active && <AnalysisPanel key={active.id} item={active} apiKey={analysisKey} onKeyChange={setAnalysisKey}
+          youtubeUrl={active.kind === "youtube" && /^[\w-]{11}$/.test(youtubeId(active.url)) ? `https://www.youtube.com/watch?v=${youtubeId(active.url)}` : undefined}
+          duration={finiteDuration} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }}
+          onSave={(id, analysis) => setPlaylist(current => current.map(item => item.id === id ? { ...item, analysis } : item))} />}
+      </section>
+
+      <PlaylistDrawer open={drawer} items={playlist} folders={folders} activeId={activeId} playing={playing}
+        onClose={() => setDrawer(false)} onSelect={setActiveId}
+        onAddTo={id => { setDestinationId(id); requestAnimationFrame(() => sourceInput.current?.focus()) }}
+        onCreateFolder={name => {
+          const id = crypto.randomUUID()
+          setFolders(current => [...current, { id, name }])
+          return id
+        }}
+        onRenameFolder={(id, name) => setFolders(current => current.map(folder => folder.id === id ? { ...folder, name } : folder))}
+        onRenameVideo={(id, title) => setPlaylist(current => current.map(item => item.id === id ? { ...item, title } : item))}
+        onMove={(id, folderId) => setPlaylist(current => current.map(item => item.id === id ? { ...item, folderId } : item))}
+        onRemove={removeItem}
+        onExport={() => downloadLibrary({ playlist, folders, activeId, progress: progress.current })}
+        onImport={importLibrary}
+        onClear={() => { setPlaylist([]); setActiveId(null); persist([], null) }} />
+    </main>
+  </Tooltip.Provider>
+}
