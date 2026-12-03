@@ -83,7 +83,7 @@ export function youtubePlaybackUrl(input: string) {
 }
 
 export function youtubeEmbedUrl(id: string, startSeconds = 0, origin?: string) {
-  const params = new URLSearchParams({ enablejsapi: "1", controls: "0", rel: "0", playsinline: "1" })
+  const params = new URLSearchParams({ enablejsapi: "1", controls: "0", disablekb: "1", rel: "0", playsinline: "1" })
   if (origin) params.set("origin", origin)
   const start = Math.floor(startSeconds)
   if (start > 0) params.set("start", String(start))

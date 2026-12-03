@@ -121,6 +121,8 @@ export function App() {
   const controlsTimer = useRef<number | undefined>(undefined)
   const revealTap = useRef(false)
   const [seekFlash, setSeekFlash] = useState<"back" | "forward" | null>(null)
+  const [seekTick, setSeekTick] = useState(0)
+  const seekFlashTimer = useRef<number | undefined>(undefined)
   const active = playlist.find(x => x.id === activeId) || null
   const captionSourceKey = active ? `${active.id}\0${active.url}` : ""
   const [captionSource, setCaptionSource] = useState(captionSourceKey)
@@ -288,15 +290,18 @@ export function App() {
         iframe.allowFullscreen = true
         iframe.referrerPolicy = "strict-origin-when-cross-origin"
         iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        iframe.tabIndex = -1
         const embed = new URL(youtubeEmbedUrl(id, resumeAt, location.origin))
         embed.searchParams.set("cc_load_policy", captionsOnRef.current ? "1" : "0")
         if (captionsLanguageRef.current) embed.searchParams.set("cc_lang_pref", captionsLanguageRef.current)
         iframe.src = embed.toString()
         container.append(iframe)
+        const lockIframe = () => { container.querySelectorAll("iframe").forEach(frame => { frame.tabIndex = -1 }) }
         player = new window.YT.Player(iframe, {
           events: {
             onReady: ({ target }: { target: YoutubePlayer }) => {
               if (disposed) return
+              lockIframe()
               ytRef.current = target
               applyAudible(target)
               if (resumeAt > 0 && Math.abs((target.getCurrentTime() || 0) - resumeAt) > 1) target.seekTo(resumeAt, true)
@@ -307,6 +312,7 @@ export function App() {
             onApiChange: () => discoverCaptions(),
             onStateChange: ({ data, target }: { data: number; target: YoutubePlayer }) => {
               if (disposed) return
+              lockIframe()
               setPlaying(data === 1)
               const forced = data === 1 && Boolean(target.isMuted()) && !mutedRef.current && volumeRef.current > 0
               setSoundBlocked(forced)
@@ -320,6 +326,7 @@ export function App() {
             onError: () => { if (!disposed) setMessage("This video could not play in the embed. Use Watch on YouTube below.") },
           },
         })
+        lockIframe()
       }
       if (window.YT?.Player) mount(); else {
         window.onYouTubeIframeAPIReady = mount
@@ -504,7 +511,15 @@ export function App() {
   const seek = (delta: number) => {
     if (!active) return; const target = Math.max(0, Math.min(duration || Infinity, time + delta))
     active.kind === "youtube" ? ytRef.current?.seekTo(target, true) : videoRef.current && (videoRef.current.currentTime = target)
-    recordTime(active.id, target); setSeekFlash(delta < 0 ? "back" : "forward"); window.setTimeout(() => setSeekFlash(null), 450)
+    recordTime(active.id, target)
+    setSeekFlash(delta < 0 ? "back" : "forward")
+    setSeekTick(tick => tick + 1)
+    window.clearTimeout(seekFlashTimer.current)
+    seekFlashTimer.current = window.setTimeout(() => setSeekFlash(null), 450)
+  }
+  const focusStage = (event: { preventDefault: () => void }) => {
+    event.preventDefault()
+    stageRef.current?.focus({ preventScroll: true })
   }
   const seekTo = (target: number) => {
     if (!active) return
@@ -625,18 +640,31 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (drawer) return
       if (fullscreen) wakeControls()
-      if (e.defaultPrevented || (e.target as HTMLElement).closest("input, textarea, select, [role=slider], [role=menu], [contenteditable=true]")) return
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest("input, textarea, select, [role=slider], [role=menu], [contenteditable=true]")) return
       if (expanded && e.key === "Escape") { setExpanded(false); return }
-      if (e.code === "Space" && (e.target as HTMLElement).closest("button")) return
-      if (e.code === "Space" || e.key.toLowerCase() === "k") { e.preventDefault(); togglePlay() }
-      else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "j") seek(-5)
-      else if (e.key === "ArrowRight" || e.key.toLowerCase() === "l") seek(5)
-      else if (e.key.toLowerCase() === "f") toggleFullscreen()
-      else if (e.key.toLowerCase() === "m") toggleMute()
-      else if (e.key.toLowerCase() === "c" && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); toggleCaptions() }
+      const key = e.key.toLowerCase()
+      if (e.code === "Space" && target?.closest("button")) return
+      if (e.code === "Space" || key === "k") { e.preventDefault(); togglePlay() }
+      else if (e.key === "ArrowLeft" || key === "j") { e.preventDefault(); seek(-5) }
+      else if (e.key === "ArrowRight" || key === "l") { e.preventDefault(); seek(5) }
+      else if (key === "f") { e.preventDefault(); toggleFullscreen() }
+      else if (key === "m") { e.preventDefault(); toggleMute() }
+      else if (key === "c" && !e.repeat) { e.preventDefault(); toggleCaptions() }
     }
-    document.addEventListener("fullscreenchange", onFull); window.addEventListener("keydown", onKey)
-    return () => { document.removeEventListener("fullscreenchange", onFull); window.removeEventListener("keydown", onKey) }
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target
+      if (target instanceof HTMLIFrameElement && stageRef.current?.contains(target)) stageRef.current.focus({ preventScroll: true })
+    }
+    document.addEventListener("fullscreenchange", onFull)
+    window.addEventListener("keydown", onKey)
+    document.addEventListener("focusin", onFocusIn)
+    return () => {
+      document.removeEventListener("fullscreenchange", onFull)
+      window.removeEventListener("keydown", onKey)
+      document.removeEventListener("focusin", onFocusIn)
+    }
   })
 
   return <Tooltip.Provider delayDuration={350}>
@@ -655,7 +683,7 @@ export function App() {
       <section className="workspace">
         <div className="stage-wrap">
           <div className="ambient" />
-          <div ref={stageRef} className={`video-stage ${active ? "has-source" : ""}`} data-expanded={expanded} data-controls-idle={controlsIdle}
+          <div ref={stageRef} tabIndex={-1} className={`video-stage ${active ? "has-source" : ""}`} data-expanded={expanded} data-controls-idle={controlsIdle}
             onPointerMove={event => { if (fullscreen && event.pointerType !== "touch") wakeControls() }}
             onPointerDownCapture={event => {
               revealTap.current = fullscreen && controlsIdle && event.pointerType === "touch"
@@ -665,23 +693,29 @@ export function App() {
               if (revealTap.current) { revealTap.current = false; event.stopPropagation() }
             }}>
             {!active && <div className="empty-state"><div className="empty-icon"><Play fill="currentColor" /></div><h1>Open a video</h1><p>Paste a YouTube link, an HLS stream, or a direct video URL.</p><button className="demo-button" onClick={() => { setInput(sample); sourceInput.current?.focus() }}>Try a demo stream</button></div>}
-            {active?.kind === "youtube" ? <div className="youtube-frame" ref={ytNodeRef} /> : active && <video key={active.id} ref={videoRef} playsInline
-              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-              onTimeUpdate={event => { if (event.currentTarget.readyState > 0) recordTime(active.id, event.currentTarget.currentTime) }}
-              onDurationChange={event => setDuration(event.currentTarget.duration)}
-              onLoadedMetadata={event => {
-                const video = event.currentTarget
-                const resumeAt = progress.current[active.id]
-                if (resumeAt && Number.isFinite(video.duration) && resumeAt < video.duration) video.currentTime = resumeAt
-                video.volume = volume
-                video.muted = muted
-                video.playbackRate = rate
-                setDuration(video.duration)
-                setMessage(isYouTubeVideoOnly(active.url) ? "Video-only YouTube stream. Paste the watch link below for sound." : "Video ready")
-              }} onError={() => setMessage(isYouTubeVideoOnly(active.url) ? "This video-only stream didn't load. Paste the YouTube watch link below to play it with sound." : "This source could not be loaded. It may be expired or blocked by CORS.")} />}
-            {active && <div className="click-grid"><button aria-label="Go back 5 seconds" onClick={() => seek(-5)} /><button aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} /><button aria-label="Go forward 5 seconds" onClick={() => seek(5)} /></div>}
-            {seekFlash && <div className={`seek-flash ${seekFlash}`}><div>{seekFlash === "back" ? <Rewind /> : <FastForward />}<span>5 SEC</span></div></div>}
-            {active && !playing && <button className="center-play" onClick={togglePlay} aria-label="Play"><Play fill="currentColor" /></button>}
+            {active && <div className="media-frame">
+              {active.kind === "youtube" ? <div className="youtube-frame" ref={ytNodeRef} /> : <video key={active.id} ref={videoRef} playsInline tabIndex={-1}
+                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+                onTimeUpdate={event => { if (event.currentTarget.readyState > 0) recordTime(active.id, event.currentTarget.currentTime) }}
+                onDurationChange={event => setDuration(event.currentTarget.duration)}
+                onLoadedMetadata={event => {
+                  const video = event.currentTarget
+                  const resumeAt = progress.current[active.id]
+                  if (resumeAt && Number.isFinite(video.duration) && resumeAt < video.duration) video.currentTime = resumeAt
+                  video.volume = volume
+                  video.muted = muted
+                  video.playbackRate = rate
+                  setDuration(video.duration)
+                  setMessage(isYouTubeVideoOnly(active.url) ? "Video-only YouTube stream. Paste the watch link below for sound." : "Video ready")
+                }} onError={() => setMessage(isYouTubeVideoOnly(active.url) ? "This video-only stream didn't load. Paste the YouTube watch link below to play it with sound." : "This source could not be loaded. It may be expired or blocked by CORS.")} />}
+              <div className="click-grid" onMouseDown={focusStage}>
+                <button type="button" tabIndex={-1} aria-label="Go back 5 seconds" onClick={() => seek(-5)} />
+                <button type="button" tabIndex={-1} aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} />
+                <button type="button" tabIndex={-1} aria-label="Go forward 5 seconds" onClick={() => seek(5)} />
+              </div>
+              {seekFlash && <div key={seekTick} className={`seek-flash ${seekFlash}`} aria-hidden="true"><div>{seekFlash === "back" ? <Rewind /> : <FastForward />}<span>5 SEC</span></div></div>}
+            </div>}
+            {active && !playing && <button className="center-play" type="button" onMouseDown={focusStage} onClick={togglePlay} aria-label="Play"><Play fill="currentColor" /></button>}
             {active?.kind === "youtube" && soundBlocked && <button type="button" className="unmute-banner" onClick={unmutePlayback}><VolumeX />Unmute</button>}
             {active && <div className="controls">
               <div className="progress-row">
