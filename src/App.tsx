@@ -10,6 +10,7 @@ import {
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PlaylistDrawer, type PlaylistFolder, type PlaylistItem, type SourceKind } from "./PlaylistDrawer"
 import { AnalysisPanel } from "./AnalysisPanel"
+import { StudyPanel } from "./StudyPanel"
 import { applyMediaCaptions, applyYoutubeCaptions, captionTracksForMedia, type CaptionTrack, languagesMatch, loadYoutubeCaptionModules, pickCaptionTrack, readYoutubeCaptionTracks, sameCaptionTracks, unloadYoutubeCaptionModules, youtubeCaptionLanguage } from "./captions"
 import { bundledSeenFrom, mergeBundledLibrary, type BundledSeen } from "./bundled-library"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
@@ -795,7 +796,8 @@ export function App() {
           <div className="statusbar"><div><span className={`status-dot ${active ? "live" : ""}`} />{message}</div>{active && <div className="source-meta"><span>{active.kind === "hls" ? "HLS STREAM" : active.kind === "youtube" ? "YOUTUBE" : "DIRECT MEDIA"}</span><span>•</span><span>{rate}× SPEED</span></div>}</div>
           {storageError && <p className="audio-notice" role="alert">The browser could not save the library. Export a backup from the playlist.</p>}
         </div>
-        {active && <AnalysisPanel key={active.id} item={active} apiKey={analysisKey} onKeyChange={setAnalysisKey}
+        {active && <StudyPanel key={`study-${active.id}`} videoId={active.kind === "youtube" ? youtubeVideoId(active.url) : null} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }} />}
+        {active && <AnalysisPanel key={`analysis-${active.id}`} item={active} apiKey={analysisKey} onKeyChange={setAnalysisKey}
           youtubeUrl={active.kind === "youtube" ? canonicalYouTubeUrl(active.url) ?? undefined : undefined}
           duration={finiteDuration} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }}
           onSave={(id, analysis) => setPlaylist(current => current.map(item => item.id === id ? { ...item, analysis } : item))} />}
