@@ -31,6 +31,7 @@ button { color: inherit; }
 .video-stage:is(:fullscreen, [data-expanded="true"]) { width: 100%; height: 100%; min-height: 0; max-height: none; aspect-ratio: auto; border-radius: 0; border: 0; background: #000; }
 .video-stage[data-expanded="true"] { position: fixed; z-index: 110; inset: 0; }
 body:has(.video-stage[data-expanded="true"]) { overflow: hidden; }
+.media-frame { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
 .video-stage video, .youtube-frame, .youtube-frame iframe { width: 100%; height: 100%; object-fit: contain; border: 0; }
 .youtube-frame { position: absolute; inset: 0; }
 .empty-state { text-align: center; max-width: 650px; padding: 40px; position: relative; z-index: 2; }
@@ -46,10 +47,10 @@ body:has(.video-stage[data-expanded="true"]) { overflow: hidden; }
 .click-grid button { border: 0; background: transparent; cursor: pointer; }
 .center-play { position: absolute; z-index: 5; display: grid; place-items: center; size: 74px; border: 1px solid rgba(255,255,255,.2); border-radius: 50%; color: #111; background: rgba(223,255,91,.94); cursor: pointer; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 .center-play svg { width: 27px; margin-left: 3px; }
-.seek-flash { position: absolute; inset: 0; z-index: 4; pointer-events: none; display: flex; align-items: center; padding: 12%; }
-.seek-flash.forward { justify-content: flex-end; }
-.seek-flash > div { display: flex; flex-direction: column; align-items: center; gap: 7px; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .14em; animation: flash .45s ease; }
-.seek-flash svg { width: 27px; }
+.seek-flash { position: absolute; z-index: 4; top: 0; bottom: min(90px, 30%); left: 0; width: min(42%, 280px); display: flex; align-items: center; justify-content: center; padding: clamp(8px, 4%, 24px); overflow: hidden; pointer-events: none; }
+.seek-flash.forward { left: auto; right: 0; }
+.seek-flash > div { display: flex; flex-direction: column; align-items: center; gap: 7px; max-width: 100%; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .14em; animation: flash .45s ease; }
+.seek-flash svg { width: 27px; height: 27px; flex: none; }
 @keyframes flash { 0% { opacity: 0; transform: scale(.7) } 35% { opacity: 1 } 100% { opacity: 0; transform: scale(1.2) } }
 .controls { position: absolute; z-index: 6; inset: auto 0 0; padding: 40px 20px 16px; background: linear-gradient(transparent, rgba(0,0,0,.9)); opacity: 0; transform: translateY(8px); transition: .2s ease; }
 .video-stage:hover .controls, .video-stage:focus-within .controls, .video-stage:not(.has-source) .controls { opacity: 1; transform: none; }
@@ -159,6 +160,9 @@ kbd { padding: 3px 7px; border: 1px solid var(--border); border-bottom-color: rg
 .menu-divider { height: 1px; background: var(--border); margin: 5px 2px; }
 .remove-menu-item { color: #ffacac; }
 .app-shell :is(button, a, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.video-stage:focus, .video-stage:focus-visible,
+.media-frame :is(video, iframe):focus, .media-frame :is(video, iframe):focus-visible,
+.click-grid button:focus, .click-grid button:focus-visible { outline: none; }
 .source-form { align-items: center; }
 .source-link-icon { width: 18px; height: 18px; flex: none; margin-left: 9px; color: #9a9da6; }
 .source-form input { align-self: stretch; padding-left: 9px; }
@@ -179,6 +183,7 @@ kbd { padding: 3px 7px; border: 1px solid var(--border); border-bottom-color: rg
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
 
 .video-stage:is(:fullscreen, [data-expanded="true"]) .click-grid { bottom: 0; }
+.video-stage:is(:fullscreen, [data-expanded="true"]) .seek-flash { bottom: 0; padding-bottom: clamp(72px, 16%, 140px); }
 .video-stage:is(:fullscreen, [data-expanded="true"]) .controls { opacity: 1; transform: none; }
 .video-stage:is(:fullscreen, [data-expanded="true"])[data-controls-idle="true"]:not(:has(.controls :focus-visible, .controls :active, .controls [data-state="open"])) .controls { opacity: 0; transform: translateY(8px); pointer-events: none; }
 .video-stage:is(:fullscreen, [data-expanded="true"])[data-controls-idle="true"]:not(:has(.controls [data-state="open"])) .click-grid button { cursor: none; }
