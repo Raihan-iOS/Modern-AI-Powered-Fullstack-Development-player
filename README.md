@@ -1,6 +1,8 @@
 # Arc Player
 
-Arc plays direct video, compatible HLS streams, and YouTube videos. Its playlist stores links, folders, playback positions, and saved AI notes in the current browser. It does not copy media into GitHub or automatically sync between devices.
+Arc plays direct video, compatible HLS streams, and YouTube videos. Its playlist stores links, folders, playback positions, and saved AI notes in the current browser. It does not copy media into GitHub or automatically sync edits between devices.
+
+The classes that ship with the site are in `src/data/defaultLibrary.json` (the same Arc library backup that Playlist export writes). A browser with no saved library loads that file, so the classes and folders are there on a first visit, including incognito. A browser that already has a library keeps it, and also receives bundled classes it does not already have and has not removed. To add or change a shipped class, edit that file (or replace it with a new export) and redeploy. Playback positions in the file are not copied onto other browsers.
 
 ## Run locally
 
