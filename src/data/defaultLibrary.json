@@ -1,0 +1,43 @@
+{
+  "format": "arc-library",
+  "version": 1,
+  "playlist": [
+    {
+      "id": "89307517-d269-48f7-b59b-a90c42923d78",
+      "url": "https://www.youtube.com/watch?v=sWBs7Dyi2PQ",
+      "title": "· Class 01 Recording — Setup & AI Tools Introduction",
+      "kind": "youtube",
+      "addedAt": 1796237525776,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "31d9f4d7-061f-4669-8ffc-ad98da2a1fce",
+      "url": "https://www.youtube.com/watch?v=44OGZ93MIdI",
+      "title": "Class 02 Recording — Python Fundamentals",
+      "kind": "youtube",
+      "addedAt": 1796237591625,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "e5a2410e-a1fa-4522-a054-9e5f788f900f",
+      "url": "https://www.youtube.com/watch?v=QRse0Zeba4Q",
+      "title": "· Class 03 Recording — Control Flow & Loops",
+      "kind": "youtube",
+      "addedAt": 1796237629560,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    }
+  ],
+  "folders": [
+    {
+      "id": "99239886-32fe-434d-86d9-f9dd18d6ef80",
+      "name": "Modern AI Powered Fullstack Development"
+    }
+  ],
+  "activeId": "e5a2410e-a1fa-4522-a054-9e5f788f900f",
+  "progress": {
+    "a146d70a-6df9-4d37-93bd-61bf873a41a1": 0,
+    "c1fd442b-8fc3-44dc-a2f8-5ce4ec5d7817": 3481.2875,
+    "50793527-813b-4ca3-b629-d9bad76a28d1": 3737,
+    "e5a2410e-a1fa-4522-a054-9e5f788f900f": 0
+  }
+}

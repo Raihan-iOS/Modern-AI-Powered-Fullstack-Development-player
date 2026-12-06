@@ -11,6 +11,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { PlaylistDrawer, type PlaylistFolder, type PlaylistItem, type SourceKind } from "./PlaylistDrawer"
 import { AnalysisPanel } from "./AnalysisPanel"
 import { applyMediaCaptions, applyYoutubeCaptions, captionTracksForMedia, type CaptionTrack, languagesMatch, loadYoutubeCaptionModules, pickCaptionTrack, readYoutubeCaptionTracks, sameCaptionTracks, unloadYoutubeCaptionModules, youtubeCaptionLanguage } from "./captions"
+import { bundledSeenFrom, mergeBundledLibrary, type BundledSeen } from "./bundled-library"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
 import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeHost, isYouTubeVideoOnly, parseSourceUrl, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, youtubeWatchUrlFromStream } from "./source-url"
@@ -32,6 +33,19 @@ const LEGACY_STORAGE = "arc-player-state-v1"
 const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8, 10]
 const sample = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 const expiredMessage = "This Google Video link has expired. Paste a fresh stream link or the original YouTube URL."
+
+function readPlayerState() {
+  try {
+    const raw = localStorage.getItem(STORAGE) ?? localStorage.getItem(LEGACY_STORAGE)
+    if (raw == null) return null
+    const value: unknown = JSON.parse(raw)
+    return value && typeof value === "object" && !Array.isArray(value) ? value as {
+      playlist?: PlaylistItem[]; folders?: PlaylistFolder[]; activeId?: string | null
+      progress?: Record<string, number>; volume?: number; rate?: number; captionsOn?: boolean
+      captionsLanguage?: unknown; bundledSeen?: unknown
+    } : null
+  } catch { return null }
+}
 
 function usesGoogleRelay(url: string) {
   return isGoogleVideoHost(new URL(url).hostname)
@@ -79,28 +93,30 @@ function IconButton({ label, onClick, children, disabled = false, active = false
 export function App() {
   const videoRef = useRef<HTMLVideoElement>(null), stageRef = useRef<HTMLDivElement>(null), ytNodeRef = useRef<HTMLDivElement>(null)
   const hlsRef = useRef<Hls | null>(null), ytRef = useRef<YoutubePlayer | null>(null)
-  const saved = useMemo(() => { try { return JSON.parse(localStorage.getItem(STORAGE) ?? localStorage.getItem(LEGACY_STORAGE) ?? "{}") } catch { return {} } }, [])
-  const progress = useRef<Record<string, number>>(saved.progress || {})
+  const saved = useMemo(readPlayerState, [])
+  const seeded = useMemo(() => mergeBundledLibrary(saved), [saved])
+  const progress = useRef<Record<string, number>>(saved?.progress || {})
+  const bundledSeen = useRef<BundledSeen>(seeded.bundledSeen)
   const dirtyProgress = useRef(new Set<string>())
   const receivedLibrary = useRef(false)
   const [analysisKey, setAnalysisKey] = useState("")
   const [youtubeReplacement, setYoutubeReplacement] = useState("")
   const [replacementError, setReplacementError] = useState("")
   const [storageError, setStorageError] = useState(false)
-  const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => (saved.playlist || []).map(resolveYouTubeSource))
-  const [folders, setFolders] = useState<PlaylistFolder[]>(saved.folders || [])
+  const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => seeded.playlist.map(resolveYouTubeSource))
+  const [folders, setFolders] = useState<PlaylistFolder[]>(seeded.folders)
   const [destinationId, setDestinationId] = useState<string>()
   const sourceInput = useRef<HTMLInputElement>(null)
   const destination = folders.find(folder => folder.id === destinationId)
-  const [activeId, setActiveId] = useState<string | null>(saved.activeId || null)
+  const [activeId, setActiveId] = useState<string | null>(seeded.activeId)
   const [input, setInput] = useState("")
   const [playing, setPlaying] = useState(false), [time, setTime] = useState(0), [duration, setDuration] = useState(0)
   const [scrub, setScrub] = useState<number | null>(null)
   const [videoOnly, setVideoOnly] = useState(false)
   const [jumpTime, setJumpTime] = useState("")
-  const [volume, setVolume] = useState(saved.volume ?? 0.85), [muted, setMuted] = useState(false), [rate, setRate] = useState(saved.rate || 1)
-  const [captionsOn, setCaptionsOn] = useState(saved.captionsOn === true)
-  const [captionsLanguage, setCaptionsLanguage] = useState(typeof saved.captionsLanguage === "string" ? saved.captionsLanguage : "")
+  const [volume, setVolume] = useState(saved?.volume ?? 0.85), [muted, setMuted] = useState(false), [rate, setRate] = useState(saved?.rate || 1)
+  const [captionsOn, setCaptionsOn] = useState(saved?.captionsOn === true)
+  const [captionsLanguage, setCaptionsLanguage] = useState(typeof saved?.captionsLanguage === "string" ? saved.captionsLanguage : "")
   const [captionTracks, setCaptionTracks] = useState<CaptionTrack[]>([])
   const [captionsResolved, setCaptionsResolved] = useState(false)
   const [captionChoice, setCaptionChoice] = useState<string | null>(null)
@@ -165,7 +181,7 @@ export function App() {
 
   const persist = useCallback((nextPlaylist = playlist, nextId = activeId) => {
     try {
-      const serialized = JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, captionsOn, captionsLanguage, progress: progress.current })
+      const serialized = JSON.stringify({ playlist: nextPlaylist, folders, activeId: nextId, rate, volume, captionsOn, captionsLanguage, progress: progress.current, bundledSeen: bundledSeen.current })
       if (localStorage.getItem(STORAGE) !== serialized) localStorage.setItem(STORAGE, serialized)
       dirtyProgress.current.clear()
       setStorageError(false)
@@ -198,6 +214,8 @@ export function App() {
         const library = JSON.parse(event.newValue)
         const pending = Object.fromEntries([...dirtyProgress.current].map(id => [id, progress.current[id]]))
         progress.current = { ...library.progress, ...pending }
+        const seen = bundledSeenFrom(library.bundledSeen)
+        if (seen) bundledSeen.current = seen
         const previous = event.oldValue ? JSON.parse(event.oldValue) : {}
         const unchanged = ["playlist", "folders", "activeId", "rate", "volume", "captionsOn", "captionsLanguage"].every(key => JSON.stringify(previous[key]) === JSON.stringify(library[key]))
         if (unchanged) return
