@@ -1,6 +1,6 @@
 import type { StudyType } from "../../src/study-schema"
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 
 export class StudyError extends Error {
   constructor(message: string, readonly status = 502) {
@@ -146,11 +146,24 @@ export function geminiText(payload: unknown) {
   return text || null
 }
 
-function geminiFailure(status: number) {
-  if (status === 401 || status === 403) return new StudyError("The Gemini API key was rejected. Check GEMINI_API_KEY on the worker.", 502)
-  if (status === 429) return new StudyError("The Gemini free quota is used up for now. Try again later.", 429)
-  if (status === 400) return new StudyError("Gemini could not use this video. It may be private, blocked, or too long.", 502)
-  return new StudyError(`Gemini could not finish the request (HTTP ${status}).`, 502)
+export function geminiFailureMessage(status: number, model: string, detail = "") {
+  const note = detail ? ` ${detail}` : ""
+  if (status === 401 || status === 403) return "The Gemini API key was rejected. Check GEMINI_API_KEY on the worker."
+  if (status === 429) return "The Gemini free quota is used up for now. Try again later."
+  if (status === 404) return `Gemini model ${model} is not available.${note}`
+  if (status === 400) return `Gemini rejected the request for ${model}.${note || " The video may be private, blocked, or too long."}`
+  return `Gemini could not finish the request for ${model} (HTTP ${status}).${note}`
+}
+
+function geminiErrorDetail(body: string) {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } }
+    const message = typeof parsed.error?.message === "string" ? parsed.error.message : ""
+    const cleaned = message.replace(/AIza[\w-]{10,}/g, "").replace(/\s+/g, " ").trim()
+    return cleaned.slice(0, 180)
+  } catch {
+    return ""
+  }
 }
 
 export async function callGemini(options: GeminiInput & { fetchImpl: typeof fetch; apiKey: string; model: string }) {
@@ -162,14 +175,23 @@ export async function callGemini(options: GeminiInput & { fetchImpl: typeof fetc
       body: JSON.stringify(geminiBody(options)),
       signal: AbortSignal.timeout(options.transcript ? 90000 : 170000),
     })
-  } catch {
-    throw new StudyError("Gemini did not respond in time. Try again.")
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
+    throw new StudyError(timedOut
+      ? `Gemini did not respond in time (${options.model}). Try again.`
+      : `Could not reach Gemini (${options.model}). Try again.`)
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {})
-    throw geminiFailure(response.status)
+    const detail = geminiErrorDetail(await response.text().catch(() => ""))
+    throw new StudyError(geminiFailureMessage(response.status, options.model, detail), response.status === 429 ? 429 : 502)
   }
-  const text = geminiText(await response.json())
-  if (!text) throw new StudyError("Gemini returned no study note. Try again.")
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    throw new StudyError(`Gemini returned a response that was not JSON (${options.model}). Try again.`)
+  }
+  const text = geminiText(payload)
+  if (!text) throw new StudyError(`Gemini returned no study note (${options.model}). Try again.`)
   return text
 }

@@ -23,7 +23,7 @@ function memoryKv(): StudyKv & { store: Map<string, string> } {
 }
 
 function env(kv: StudyKv, key = "test-key"): Env {
-  return { STUDY_CACHE: kv, GEMINI_API_KEY: key, GEMINI_MODEL: "gemini-3.8-flash" }
+  return { STUDY_CACHE: kv, GEMINI_API_KEY: key, GEMINI_MODEL: "gemini-3.5-flash" }
 }
 
 function geminiResult(document: unknown, status = 200) {
@@ -173,6 +173,24 @@ describe("worker", () => {
     expect(calls).toBe(2)
   })
 
+  it("says when the configured model is not available", async () => {
+    const kv = memoryKv()
+    const fetchImpl: typeof fetch = async input => {
+      const url = String(input)
+      if (url.includes("youtube.com")) return new Response("", { status: 404 })
+      expect(url).toContain("models/gemini-3.5-flash:generateContent")
+      return new Response(JSON.stringify({ error: { message: "models/gemini-3.5-flash is not found for generateContent." } }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      })
+    }
+    const response = await handleRequest(post({ videoId, type: "summary" }), env(kv), { fetchImpl, now: () => 0 })
+    const text = await response.text()
+    expect(text).toContain("event: error")
+    expect(text).toContain("gemini-3.5-flash is not available")
+    expect(text).toContain("is not found")
+  })
+
   it("reports a Gemini quota error without a second call", async () => {
     const kv = memoryKv()
     let calls = 0
@@ -221,7 +239,7 @@ describe("worker", () => {
     expect(preflight.status).toBe(204)
     expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://raihan-ios.github.io")
     const health = await handleRequest(new Request("https://worker.test/api/health"), env(kv), deps)
-    expect(await health.json()).toMatchObject({ ok: true, model: "gemini-3.8-flash" })
+    expect(await health.json()).toMatchObject({ ok: true, model: "gemini-3.5-flash" })
     const missing = await handleRequest(post({ videoId, type: "summary" }), { STUDY_CACHE: kv }, deps)
     expect(await missing.text()).toContain("no Gemini API key")
   })

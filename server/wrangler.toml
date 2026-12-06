@@ -12,4 +12,4 @@ id = "0123456789abcdef0123456789abcdef"
 preview_id = "fedcba9876543210fedcba9876543210"
 
 [vars]
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-3.5-flash"
