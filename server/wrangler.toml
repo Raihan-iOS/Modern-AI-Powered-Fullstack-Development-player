@@ -1,0 +1,15 @@
+name = "arc-player-ai"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# The id below is a local placeholder. server/deploy.mjs replaces it with the
+# real arc-player-study namespace during GitHub Actions deploy, then restores this file.
+# preview_id is only for `wrangler dev`.
+[[kv_namespaces]]
+binding = "STUDY_CACHE"
+id = "0123456789abcdef0123456789abcdef"
+preview_id = "fedcba9876543210fedcba9876543210"
+
+[vars]
+GEMINI_MODEL = "gemini-3.8-flash"

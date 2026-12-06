@@ -1,0 +1,165 @@
+{
+  "GD07TrnIS0c": {
+    "videoId": "GD07TrnIS0c",
+    "title": "Class 04 Recording — Functions & Modules",
+    "overview": "চায়ের দোকানের মেটাফর ধরে ফাংশন শেখানো হয়েছে: একই কাজ বারবার না লিখে একটা ফরম্যাট বানিয়ে কল করা। শেষে বিল্টইন ও নিজের মডিউল কীভাবে import করতে হয়।",
+    "points": [
+      {
+        "title": "ফাংশন কেন লাগে",
+        "body": "পাঁচজনের বিল বা বারবার print(5 + 2) লিখলে কোড লম্বা হয় ও ভুল বাড়ে। নিয়ম: একই কাজ রিপিট করব না। চায়ের দোকানে প্রতিবার কেটলি নতুন করে বসাতে হয় না—আগে ফরম্যাট থাকে, কল করলেই কাজ হয়।",
+        "t": 40
+      },
+      {
+        "title": "def দিয়ে লেখা ও কল করা",
+        "body": "def মানে define; আগে ডিফাইন না করলে কল করা যায় না। নামের পরে () দিয়ে কল করতে হয়। ভিতরে শুধু print থাকলে স্ক্রিনে দেখায়, কিন্তু ভ্যালু ফেরত আসে না (None)।",
+        "code": "def greet():\n    print(\"ভাই স্টোর\")\n\ngreet()",
+        "t": 365
+      },
+      {
+        "title": "parameter ও argument",
+        "body": "parameter হল ডিফাইনের ফাঁকা জায়গা (মেশিনে চিনি-দুধের স্লট)। argument হল কলের সময় যে মান পাঠাও। নাম যেকোনো চলে, কিন্তু কাজ বোঝায় এমন নাম দাও—bbbb কাজ করবে, তবু পরেরজন বুঝবে না।",
+        "code": "def sum_values(value_one, value_two):\n    print(value_one + value_two)\n\nsum_values(5, 2)",
+        "t": 674
+      },
+      {
+        "title": "return বনাম print",
+        "body": "print শুধু দেখায়; return ভ্যালুটা কলের জায়গায় ফেরত পাঠায়, যাতে পরের হিসাবে ব্যবহার করা যায়। চা বানিয়ে চুলায় রাখলে তোমার কাছে পৌঁছায় না। ক্লাসে একবার discount(500, 10) বলে ৪৯০ বলা হয়েছিল—এই লজিক অনুযায়ী ১০% হলে ফল ৪৫০ হওয়া উচিত (অথবা ১০ টাকা কমালে ৪৯০); মুখে স্লিপ হওয়ার সম্ভাবনা আছে।",
+        "code": "def discount_amount(value):\n    return value * 0.05\n\nbill = 100\nprint(bill - discount_amount(bill))  # 95",
+        "t": 1783
+      },
+      {
+        "title": "default ও keyword argument",
+        "body": "কাস্টমার কিছু না বললে দোকানের ডিফল্ট চলে—যেমন বড় কাপ, ২ চামচ চিনি। শুধু size=\"ছোট কাপ\" পাস করলে চিনি ডিফল্টেই থাকে। নাম ধরে পাস করাই keyword argument। ক্লাসের শুরুতে এই প্যাটার্নকে মাঝে মাঝে শুধু argument বলা হয়েছিল; পরে নামগুলো ঠিক হয়।",
+        "code": "def make_tea(size=\"বড় কাপ\", sugar=\"২ চামচ\"):\n    return f\"{size}-এ চা, চিনি {sugar}\"\n\nprint(make_tea(size=\"ছোট কাপ\"))",
+        "t": 2418
+      },
+      {
+        "title": "*args: ইচ্ছামতো ভ্যালু",
+        "body": "২০টা দাম যোগ করতে ২০টা parameter লাগে না। *prices (রীতিতে *args) সবগুলোকে লিস্টের মতো ধরে (আসলে tuple)। প্রথমে total = 0 দাও; return লুপের পরে—লুপের ভিতরে দিলে প্রথম ইটারেশনেই থেমে যায়।",
+        "code": "def sum_prices(*prices):\n    total = 0\n    for price in prices:\n        total = total + price\n    return total",
+        "t": 3143
+      },
+      {
+        "title": "**kwargs: নামসহ ভ্যালু",
+        "body": "চিনি কম, আদা, পুদিনা—keyword হিসেবে পাস করলে ফাংশনে dictionary আসে। *args-এ শুধু মান পাওয়া যায়; এখানে জানা যায় সেটা কীসের মান। .items() দিয়ে key ও value দুটোই পাওয়া যায়। রীতিতে নাম **kwargs।",
+        "code": "def order(item, **notes):\n    print(item)\n    for key, value in notes.items():\n        print(f\"{key}: {value}\")\n\norder(\"চা\", chini=\"কম\", ada=\"দাও\")",
+        "t": 3817
+      },
+      {
+        "title": "মডিউল: import ও নিজের ফাইল",
+        "body": "বিল্টইন আনতে import random বা import math যথেষ্ট; random.choice-এ লিস্ট পাস করতে হয়, math.ceil উপরের পূর্ণসংখ্যায় নেয়। ফাইলের নাম random.py রাখলে বা বানান ভুল করলে import ভাঙে। নিজের ফাইল থেকে আনতে from dokan_tools import bill, discount—কলে কমা argument আলাদা করে, গুণ-ভাগ ফাংশনের ভিতরে। অনেকগুলো হলে import *। pip-কে Play Store-এর মতো বলা হয়েছে; বিস্তারিত পরে।",
+        "code": "from dokan_tools import bill, discount\n\ntotal = bill(5, 20)\nprint(discount(total, 10))  # 90",
+        "t": 5045
+      }
+    ],
+    "takeaways": [
+      "একই কাজ রিপিট করব না—ফাংশন আগে def করে বানাও, তারপর কল করো।",
+      "parameter ডিফাইনের স্লট, argument কলের মান; নাম যেন কাজ বোঝায়।",
+      "print শুধু দেখায়; return ভ্যালু ফেরত পাঠায়। শেষ যোগ চাইলে return লুপের বাইরে দাও।",
+      "*args অনেকগুলো মান লিস্টের মতো নেয়; **kwargs dictionary হিসেবে নামসহ নেয়।",
+      "বিল্টইন মডিউল import নামে আসে; নিজের টুল from ফাইল import করে আনো। সব প্যাকেজ মুখস্ত করার দরকার নেই।"
+    ],
+    "quiz": [
+      {
+        "q": "ক্লাসে ফাংশনের মুখ্য কাজ কী বলা হয়েছে?",
+        "options": [
+          "কোডটা আরও দীর্ঘ ও সুন্দর করা",
+          "একই কাজ বারবার না লিখে ফরম্যাট বানিয়ে কল করা",
+          "পাইথন ছেড়ে Java তৈরি করা",
+          "শুধু প্রিন্ট বন্ধ করা"
+        ],
+        "answer": 1,
+        "explain": "নিয়ম: একই কাজ রিপিট করব না, কম লাইনে লিখব—চায়ের দোকানের আগে-বানানো ফরম্যাটের মতো।",
+        "t": 40
+      },
+      {
+        "q": "ফাংশন লিখতে শুরুতে def কেন লাগে?",
+        "options": [
+          "ইচ্ছা—না লিখলেও কল করা যায়",
+          "শুধু প্রিন্ট করার জন্য",
+          "বাধ্যতামূলক—def মানে define, আগে না লিখলে কল করা যায় না",
+          "শুধু ফাইলের নাম দেওয়ার জন্য"
+        ],
+        "answer": 2,
+        "explain": "def মানে define; সিস্টেমে আগে পরিচয় না করালে ফাংশন কল করা যায় না।",
+        "t": 491
+      },
+      {
+        "q": "এই কোড রান করলে কী প্রিন্ট হবে?",
+        "code": "def sum_values(value_one, value_two):\n    print(value_one + value_two)\n\nsum_values(5, 2)\nsum_values(6, 2)",
+        "options": [
+          "7",
+          "8",
+          "আগে 7, তারপর 8",
+          "5 2 6 2"
+        ],
+        "answer": 2,
+        "explain": "প্রথম কলে 5 + 2 = 7, দ্বিতীয়ে 6 + 2 = 8।",
+        "t": 904
+      },
+      {
+        "q": "parameter আর argument-এর পার্থক্য কী?",
+        "options": [
+          "দুটোই একই জিনিস, শুধু নাম আলাদা",
+          "parameter কলের মান, argument ডিফাইনের স্লট",
+          "parameter ডিফাইনের স্লট, argument কলের সময় পাঠানো মান",
+          "argument শুধু return-এর আরেক নাম"
+        ],
+        "answer": 2,
+        "explain": "ডিফাইনের ফাঁকা জায়গা parameter; কলের সময় যে মান দিয়ে দি সেটা argument।",
+        "t": 1721
+      },
+      {
+        "q": "এই কোড রান করলে কী প্রিন্ট হবে?",
+        "code": "def discount_amount(value):\n    return value * 0.05\n\nbill = 100\nprint(discount_amount(bill))\nprint(bill - discount_amount(bill))",
+        "options": [
+          "5, তারপর 95",
+          "105, তারপর 100",
+          "0.05, তারপর 100",
+          "95 একবারই"
+        ],
+        "answer": 0,
+        "explain": "return শুধু ৫% এমাউন্ট পাঠায় (5); ফাইনাল বিল 100 - 5 = 95।",
+        "t": 1808
+      },
+      {
+        "q": "শুধু size বদলে কল করলে চিনির কী হয়?",
+        "code": "def make_tea(size=\"বড় কাপ\", sugar=\"২ চামচ\"):\n    return f\"{size}-এ চা, চিনি {sugar}\"\n\nprint(make_tea(size=\"ছোট কাপ\"))",
+        "options": [
+          "ডিফল্ট বড় কাপই থাকে",
+          "চিনি ডিফল্ট ২ চামচই থাকে",
+          "এরর হয়, কারণ sugar পাস করা হয়নি",
+          "ফাংশনটা চলবে না"
+        ],
+        "answer": 1,
+        "explain": "শুধু size কিওয়ার্ড হিসেবে বদলানো হয়েছে, তাই sugar ডিফল্ট ২ চামচই থাকে।",
+        "t": 2418
+      },
+      {
+        "q": "*prices (রীতিতে *args) কেন ব্যবহার করা হয়?",
+        "options": [
+          "শুধু দুটি ভ্যালু নেওয়ার জন্য",
+          "যতগুলো ভ্যালু নেওয়া যায়, আলাদা parameter লিখতে হয় না",
+          "ফাংশন বন্ধ করার জন্য, pass-এর মতো",
+          "ডিকশনারিতে key-ভ্যালু নেওয়ার জন্য"
+        ],
+        "answer": 1,
+        "explain": "*args অনেকগুলো মান লিস্টের মতো নেয়; return লুপের পরে দিতে হয়, নইলে প্রথম মানেই থেমে যায়।",
+        "t": 3143
+      },
+      {
+        "q": "দুই ফাইল মিলিয়ে শেষ প্রিন্ট কী?",
+        "code": "def bill(quantity, price):\n    return quantity * price\n\ndef discount(total, percent):\n    return total - total * percent / 100\n\ntotal = bill(5, 20)\nprint(discount(total, 10))",
+        "options": [
+          "100",
+          "90",
+          "10",
+          "80"
+        ],
+        "answer": 1,
+        "explain": "bill(5, 20) = 100, তারপর 100 - (100 × 10 / 100) = 90।",
+        "t": 6036
+      }
+    ]
+  }
+}
