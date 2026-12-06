@@ -2,18 +2,20 @@ import { encodeSseEvent } from "../../src/sse"
 import { isStudyType, isVideoId, stepLabel, studyCacheKey, validateStudy, type ProgressUpdate, type StudyType } from "../../src/study-schema"
 import { DEFAULT_GEMINI_MODEL, StudyError } from "./gemini"
 import { clientAddress, corsHeaders, jsonResponse, takeRateToken, type StudyKv } from "./http"
-import { generateStudy } from "./pipeline"
+import { generateStudy, videoInputEnabled } from "./pipeline"
 
 export interface Env {
   STUDY_CACHE: StudyKv
   GEMINI_API_KEY?: string
   GEMINI_MODEL?: string
+  GEMINI_VIDEO_INPUT?: string
   ALLOWED_ORIGINS?: string
 }
 
 type Deps = {
   fetchImpl: typeof fetch
   now: () => number
+  sleep?: (ms: number) => Promise<void>
 }
 
 const encoder = new TextEncoder()
@@ -30,7 +32,7 @@ export async function handleRequest(request: Request, env: Env, deps: Deps = { f
   }
 
   if (url.pathname === "/api/health" && request.method === "GET") {
-    return jsonResponse({ ok: true, model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL }, 200, cors)
+    return jsonResponse({ ok: true, model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL, videoInput: videoInputEnabled(env.GEMINI_VIDEO_INPUT) }, 200, cors)
   }
 
   if (url.pathname !== "/api/generate") return jsonResponse({ error: "Not found." }, 404, cors)
@@ -76,7 +78,9 @@ export async function handleRequest(request: Request, env: Env, deps: Deps = { f
         type,
         apiKey,
         model,
+        videoInput: videoInputEnabled(env.GEMINI_VIDEO_INPUT),
         fetchImpl: deps.fetchImpl,
+        sleep: deps.sleep,
         onProgress: update => send("progress", update),
       })
       try {

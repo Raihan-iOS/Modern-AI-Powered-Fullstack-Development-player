@@ -13,3 +13,6 @@ preview_id = "fedcba9876543210fedcba9876543210"
 
 [vars]
 GEMINI_MODEL = "gemini-3.5-flash"
+# Off by default. These class videos are unlisted, so a YouTube URL is rejected
+# and would spend video tokens. Set to "true" only for public videos.
+GEMINI_VIDEO_INPUT = "false"
