@@ -45,8 +45,9 @@ export async function handleRequest(request: Request, env: Env, deps: Deps = { f
   try { body = JSON.parse(raw) } catch { return jsonResponse({ error: "Send JSON with videoId and type." }, 400, cors) }
   const videoId = body && typeof body === "object" ? (body as { videoId?: unknown }).videoId : undefined
   const type = body && typeof body === "object" ? (body as { type?: unknown }).type : undefined
-  if (!isVideoId(videoId) || !isStudyType(type)) {
-    return jsonResponse({ error: "videoId must be a YouTube id and type must be summary or quiz." }, 400, cors)
+  if (!isStudyType(type)) return jsonResponse({ error: "type must be summary or quiz." }, 400, cors)
+  if (!isVideoId(videoId)) {
+    return jsonResponse({ error: "videoId must be an 11-character YouTube id. A googlevideo stream link cannot be summarized." }, 400, cors)
   }
 
   let cached: string | null

@@ -304,9 +304,12 @@ export async function callGeminiRaw(options: {
       })
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
+      const name = error instanceof Error ? error.name : "Error"
+      const message = error instanceof Error ? error.message : ""
+      const detail = `${name}: ${message}`.replace(/AIza[\w-]{10,}/g, "").replace(/([?&]key=)[^&\s]+/gi, "$1").replace(/\s+/g, " ").trim().slice(0, 180)
       throw new StudyError(timedOut
-        ? `Gemini did not respond in time (${options.model}). Try again.`
-        : `Could not reach Gemini (${options.model}). Try again.`)
+        ? `Gemini did not respond in time (${options.model}). ${detail}`
+        : `Could not reach Gemini (${options.model}): ${detail}`)
     }
     if (response.status === 503 && attempt < 2) {
       await response.text().catch(() => "")

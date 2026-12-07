@@ -276,6 +276,20 @@ describe("worker", () => {
     expect(text).toContain("is not found")
   })
 
+  it("includes the fetch error when Gemini cannot be reached", async () => {
+    const kv = memoryKv()
+    const fetchImpl: typeof fetch = async input => {
+      const captions = captionResponse(String(input))
+      if (captions) return captions
+      throw new TypeError("Failed to fetch")
+    }
+    const response = await handleRequest(post({ videoId, type: "summary" }), env(kv), { fetchImpl, now: () => 0 })
+    const text = await response.text()
+    expect(text).toContain("TypeError")
+    expect(text).toContain("Failed to fetch")
+    expect(text).not.toContain("AIza")
+  })
+
   it("reports a Gemini quota error without a second call", async () => {
     const kv = memoryKv()
     let calls = 0
@@ -315,7 +329,9 @@ describe("worker", () => {
     const kv = memoryKv()
     const deps = { fetchImpl: fetch, now: () => 0 }
     expect((await handleRequest(new Request("https://worker.test/api/generate", { method: "POST", body: "{" }), env(kv), deps)).status).toBe(400)
-    expect((await handleRequest(post({ videoId: "short", type: "summary" }), env(kv), deps)).status).toBe(400)
+    const rejected = await handleRequest(post({ videoId: "short", type: "summary" }), env(kv), deps)
+    expect(rejected.status).toBe(400)
+    expect(await rejected.json()).toMatchObject({ error: expect.stringContaining("11-character") })
     const denied = await handleRequest(post({ videoId, type: "summary" }, "https://evil.example"), env(kv), deps)
     expect(denied.status).toBe(403)
     const preflight = await handleRequest(new Request("https://worker.test/api/generate", {

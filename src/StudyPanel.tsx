@@ -6,6 +6,7 @@ import { formatStudyTime, stepLabel, type CodeSource, type LegacyQuiz, type Lega
 type Props = {
   videoId: string | null
   onSeek: (seconds: number) => void
+  onAttachYouTube?: (link: string) => string | null
 }
 
 type Job = ProgressUpdate & { type: StudyType; error: string }
@@ -172,7 +173,7 @@ function QuestionCard({ question, picked, onChoose, onSeek }: { question: QuizQu
   </div>
 }
 
-export function StudyPanel({ videoId, onSeek }: Props) {
+export function StudyPanel({ videoId, onSeek, onAttachYouTube }: Props) {
   const shipped = videoId ? bundledStudy(videoId) : {}
   const stored = videoId ? cachedStudy(videoId) : {}
   const configured = Boolean(aiApiBase())
@@ -183,6 +184,25 @@ export function StudyPanel({ videoId, onSeek }: Props) {
   const [view, setView] = useState<StudyType | null>(summary || legacySummary ? "summary" : quiz || legacyQuiz ? "quiz" : null)
   const [job, setJob] = useState<Job | null>(null)
   const request = useRef<AbortController | null>(null)
+  const [link, setLink] = useState("")
+  const [linkError, setLinkError] = useState("")
+  const seenVideo = useRef(videoId)
+  useEffect(() => {
+    if (seenVideo.current === videoId) return
+    seenVideo.current = videoId
+    const nextShipped = videoId ? bundledStudy(videoId) : {}
+    const nextStored = videoId ? cachedStudy(videoId) : {}
+    const nextSummary = nextShipped.summary ?? nextStored.summary
+    const nextQuiz = nextShipped.quiz ?? nextStored.quiz
+    setSummary(nextSummary)
+    setQuiz(nextQuiz)
+    setLegacySummary(!aiApiBase() && !nextSummary ? nextShipped.legacySummary : undefined)
+    setLegacyQuiz(!aiApiBase() && !nextQuiz ? nextShipped.legacyQuiz : undefined)
+    setView(nextSummary || (!aiApiBase() && nextShipped.legacySummary) ? "summary" : nextQuiz || (!aiApiBase() && nextShipped.legacyQuiz) ? "quiz" : null)
+    setJob(null)
+    setLink("")
+    setLinkError("")
+  }, [videoId])
 
   useEffect(() => () => request.current?.abort(), [])
 
@@ -257,7 +277,18 @@ export function StudyPanel({ videoId, onSeek }: Props) {
         <p>A class note and a quiz. Prose is Bangla; code and technical terms stay in English.</p>
       </div>
     </header>
-    {!videoId && <p className="study-note">Summaries and quizzes are for YouTube videos in the library.</p>}
+    {!videoId && <form className="study-attach" onSubmit={event => {
+      event.preventDefault()
+      if (!onAttachYouTube) { setLinkError("Paste a YouTube link."); return }
+      const message = onAttachYouTube(link)
+      if (message) setLinkError(message)
+    }}>
+      <p>এই লিঙ্কে YouTube ভিডিও আইডি নেই, তাই সারাংশ বা কুইজের জন্য কিছু পাঠানো হবে না। This link has no YouTube video id, so Make Summary does not call Gemini. Paste the YouTube link and then use Make Summary or Quiz.</p>
+      <label htmlFor="study-youtube">YouTube link</label>
+      <input id="study-youtube" placeholder="https://youtu.be/…" value={link} onChange={event => { setLink(event.target.value); setLinkError("") }} />
+      <button className="primary-button" type="submit">Use this video</button>
+      {linkError && <span role="alert">{linkError}</span>}
+    </form>}
     {videoId && <>
       <div className="study-actions">
         <button type="button" className="study-choice" aria-pressed={view === "summary"} onClick={() => open("summary")}>Make Summary</button>

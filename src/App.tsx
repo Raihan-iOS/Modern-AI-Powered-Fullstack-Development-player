@@ -15,7 +15,7 @@ import { applyMediaCaptions, applyYoutubeCaptions, captionTracksForMedia, type C
 import { bundledSeenFrom, mergeBundledLibrary, type BundledSeen } from "./bundled-library"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
-import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeHost, isYouTubeVideoOnly, parseSourceUrl, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, youtubeWatchUrlFromStream } from "./source-url"
+import { canonicalYouTubeUrl, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isCanonicalVideoId, isEphemeralGoogleStream, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeVideoOnly, normalizeSourceItem, parseSourceUrl, sourceKind, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId } from "./source-url"
 
 type YoutubePlayer = {
   playVideo: () => void; pauseVideo: () => void; seekTo: (time: number, allow: boolean) => void
@@ -54,10 +54,7 @@ function usesGoogleRelay(url: string) {
 }
 
 function kindOf(url: string): SourceKind {
-  const { hostname, pathname } = new URL(url)
-  if (isYouTubeHost(hostname)) return "youtube"
-  if (/\.m3u8$/i.test(pathname) || /manifest\/hls/i.test(pathname)) return "hls"
-  return "native"
+  return sourceKind(url)
 }
 
 function formatTime(value: number) {
@@ -72,19 +69,24 @@ function sourceTitle(url: string, index: number) {
   catch { return `Untitled stream ${index + 1}` }
 }
 
-function resolveYouTubeSource(item: PlaylistItem, index: number): PlaylistItem {
-  if (item.kind === "youtube") return item
-  const watchUrl = youtubeWatchUrlFromStream(item.url)
-  if (!watchUrl) return item
-  const rawTitle = sourceTitle(item.url, index)
+function withYouTubeLink(item: PlaylistItem, link: string): PlaylistItem | null {
+  const playback = youtubePlaybackUrl(link)
+  const id = playback ? youtubeVideoId(playback) : null
+  if (!playback || !id) return null
+  const currentIsStream = item.kind !== "youtube"
   return {
     ...item,
-    url: watchUrl,
+    url: playback,
     kind: "youtube",
-    title: item.title === rawTitle ? sourceTitle(watchUrl, index) : item.title,
-    originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
-    originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
+    sourceVideoId: id,
+    originalHlsUrl: currentIsStream && item.kind === "hls" ? item.url : item.originalHlsUrl,
+    originalMediaUrl: currentIsStream && item.kind === "native" ? item.url : item.originalMediaUrl,
   }
+}
+
+function studyVideoId(item: PlaylistItem) {
+  if (item.sourceVideoId && isCanonicalVideoId(item.sourceVideoId)) return item.sourceVideoId
+  return item.kind === "youtube" ? youtubeVideoId(item.url) : null
 }
 
 function IconButton({ label, onClick, children, disabled = false, active = false, portal }: { label: string; onClick?: () => void; children: React.ReactNode; disabled?: boolean; active?: boolean; portal?: HTMLElement | null }) {
@@ -104,13 +106,14 @@ export function App() {
   const [youtubeReplacement, setYoutubeReplacement] = useState("")
   const [replacementError, setReplacementError] = useState("")
   const [storageError, setStorageError] = useState(false)
-  const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => seeded.playlist.map(resolveYouTubeSource))
+  const [playlist, setPlaylist] = useState<PlaylistItem[]>(() => seeded.playlist.map(item => normalizeSourceItem(item)))
   const [folders, setFolders] = useState<PlaylistFolder[]>(seeded.folders)
   const [destinationId, setDestinationId] = useState<string>()
   const sourceInput = useRef<HTMLInputElement>(null)
   const destination = folders.find(folder => folder.id === destinationId)
   const [activeId, setActiveId] = useState<string | null>(seeded.activeId)
   const [input, setInput] = useState("")
+  const [attachLink, setAttachLink] = useState("")
   const [playing, setPlaying] = useState(false), [time, setTime] = useState(0), [duration, setDuration] = useState(0)
   const [scrub, setScrub] = useState<number | null>(null)
   const [videoOnly, setVideoOnly] = useState(false)
@@ -223,7 +226,7 @@ export function App() {
         const unchanged = ["playlist", "folders", "activeId", "rate", "volume", "captionsOn", "captionsLanguage"].every(key => JSON.stringify(previous[key]) === JSON.stringify(library[key]))
         if (unchanged) return
         receivedLibrary.current = true
-        setPlaylist(library.playlist)
+        setPlaylist((library.playlist as PlaylistItem[]).map(item => normalizeSourceItem(item)))
         setFolders(library.folders)
         setActiveId(library.activeId)
         setRate(library.rate)
@@ -487,27 +490,32 @@ export function App() {
     if (!input.trim()) return
     const url = parseSourceUrl(input)
     if (!url) { setMessage("Paste a complete HTTP or HTTPS video link."); return }
-    const item = resolveYouTubeSource({ id: crypto.randomUUID(), url, title: sourceTitle(url, playlist.length), kind: kindOf(url), addedAt: Date.now(), folderId: destination?.id }, playlist.length)
+    const rawTitle = sourceTitle(url, playlist.length)
+    let item: PlaylistItem = normalizeSourceItem({ id: crypto.randomUUID(), url, title: rawTitle, kind: kindOf(url), addedAt: Date.now(), folderId: destination?.id })
+    let attachNote = ""
+    if (isEphemeralGoogleStream(url) && attachLink.trim()) {
+      const linked = withYouTubeLink(item, attachLink)
+      if (linked) item = { ...linked, title: rawTitle === item.title ? sourceTitle(linked.url, playlist.length) : item.title }
+      else attachNote = " The YouTube link wasn't recognized, so only the stream was added."
+    } else if (item.kind === "youtube" && item.title === rawTitle) {
+      item = { ...item, title: sourceTitle(item.url, playlist.length) }
+    }
     if (isExpiredGoogleVideoUrl(item.url)) { setMessage(expiredMessage); return }
     if (item.kind === "youtube" && typeof progress.current[item.id] !== "number") {
       const start = youtubeStartSeconds(item.url)
       if (start > 0) progress.current[item.id] = start
     }
-    const next = [...playlist, item]; setPlaylist(next); setActiveId(item.id); setInput(""); setDestinationId(undefined); persist(next, item.id); setMessage(`${item.kind.toUpperCase()} source added`)
+    const next = [...playlist, item]; setPlaylist(next); setActiveId(item.id); setInput(""); setAttachLink(""); setDestinationId(undefined); persist(next, item.id); setMessage(`${item.kind === "youtube" ? "YOUTUBE" : item.kind.toUpperCase()} source added.${attachNote}`)
   }
 
   const replaceWithYouTube = (event: FormEvent) => {
     event.preventDefault()
     if (!active || active.kind === "youtube") return
-    const url = youtubePlaybackUrl(youtubeReplacement)
-    if (!url) { setReplacementError("Paste the original YouTube watch or share link."); return }
-    const start = youtubeStartSeconds(url)
+    const linked = withYouTubeLink(active, youtubeReplacement)
+    if (!linked) { setReplacementError("Paste the original YouTube watch or share link."); return }
+    const start = youtubeStartSeconds(linked.url)
     if (start > 0 && !(progress.current[active.id] > 0)) progress.current[active.id] = start
-    setPlaylist(current => current.map(item => item.id === active.id ? {
-      ...item, url, kind: "youtube",
-      originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
-      originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
-    } : item))
+    setPlaylist(current => current.map(item => item.id === active.id ? linked : item))
     setMessage("Switched to the YouTube video. Sound comes from the official player.")
   }
 
@@ -551,7 +559,7 @@ export function App() {
     if (file.size > 10 * 1024 * 1024) throw new Error("The backup is larger than 10 MiB.")
     const backup = readLibraryBackup(await file.text())
     setFolders(current => [...current, ...backup.folders.filter(folder => !current.some(entry => entry.id === folder.id))])
-    setPlaylist(current => [...current, ...backup.playlist.filter(item => !current.some(entry => entry.id === item.id)).map(resolveYouTubeSource)])
+    setPlaylist(current => [...current, ...backup.playlist.filter(item => !current.some(entry => entry.id === item.id)).map(item => normalizeSourceItem(item))])
     progress.current = { ...backup.progress, ...progress.current }
     setActiveId(current => current ?? backup.activeId ?? backup.playlist[0]?.id ?? null)
     return "Backup imported. Existing entries were kept."
@@ -698,6 +706,12 @@ export function App() {
         </form>
         <button className="playlist-button" aria-label="Playlist" aria-haspopup="dialog" onClick={() => setDrawer(true)}><ListVideo /><span>Playlist</span>{playlist.length > 0 && <b>{playlist.length}</b>}</button>
       </header>
+      {isEphemeralGoogleStream(input) && <form className="stream-notice" role="status" onSubmit={addSource}>
+        <p>এটা সাময়িক স্ট্রিম লিঙ্ক — একটা নেটওয়ার্কে বাঁধা, কয়েক ঘণ্টায় মেয়াদ শেষ। This is a temporary, IP-bound stream link. It expires in a few hours and the long id in the path is not a YouTube video id. Paste the YouTube link to play it from YouTube, or add the stream without one.</p>
+        <label htmlFor="attach-youtube">YouTube link</label>
+        <input id="attach-youtube" placeholder="https://www.youtube.com/watch?v=…" value={attachLink} onChange={event => setAttachLink(event.target.value)} />
+        {attachLink.trim() && !youtubePlaybackUrl(attachLink) && <span role="alert">That isn't a YouTube link yet. You can still add the stream.</span>}
+      </form>}
 
       <section className="workspace">
         <div className="stage-wrap">
@@ -796,7 +810,15 @@ export function App() {
           <div className="statusbar"><div><span className={`status-dot ${active ? "live" : ""}`} />{message}</div>{active && <div className="source-meta"><span>{active.kind === "hls" ? "HLS STREAM" : active.kind === "youtube" ? "YOUTUBE" : "DIRECT MEDIA"}</span><span>•</span><span>{rate}× SPEED</span></div>}</div>
           {storageError && <p className="audio-notice" role="alert">The browser could not save the library. Export a backup from the playlist.</p>}
         </div>
-        {active && <StudyPanel key={`study-${active.id}`} videoId={active.kind === "youtube" ? youtubeVideoId(active.url) : null} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }} />}
+        {active && <StudyPanel key={`study-${active.id}`} videoId={studyVideoId(active)} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }} onAttachYouTube={link => {
+          const linked = withYouTubeLink(active, link)
+          if (!linked) return "Paste a YouTube watch, share, shorts, or embed link."
+          const start = youtubeStartSeconds(linked.url)
+          if (start > 0 && !(progress.current[active.id] > 0)) progress.current[active.id] = start
+          setPlaylist(current => current.map(item => item.id === active.id ? linked : item))
+          setMessage("Using the YouTube video. You can make a summary now.")
+          return null
+        }} />}
         {active && <AnalysisPanel key={`analysis-${active.id}`} item={active} apiKey={analysisKey} onKeyChange={setAnalysisKey}
           youtubeUrl={active.kind === "youtube" ? canonicalYouTubeUrl(active.url) ?? undefined : undefined}
           duration={finiteDuration} onSeek={seconds => { seekTo(seconds); stageRef.current?.scrollIntoView({ block: "nearest" }) }}
