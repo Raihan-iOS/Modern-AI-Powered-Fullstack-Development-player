@@ -2,16 +2,34 @@ import { describe, expect, it, vi } from "vitest"
 import bundled from "../../src/data/tutorials.json"
 import { bundledStudy, cachedStudy, requestStudy, saveCachedStudy } from "../../src/study-client"
 import { consumeSse, encodeSseEvent } from "../../src/sse"
-import { formatStudyTime, studyCacheKey, validateQuiz, validateSummary } from "../../src/study-schema"
+import { formatStudyTime, studyCacheKey, validateLegacyQuiz, validateLegacySummary, validateQuiz, validateSummary } from "../../src/study-schema"
 import { geminiBody, geminiText } from "../worker/gemini"
 import { allowedOrigin, clientAddress, RATE_LIMIT, type StudyKv } from "../worker/http"
 import { handleRequest, type Env } from "../worker/index"
+import { videoSegments } from "../worker/pipeline"
 import { chooseTrack, cuesToPrompt, mergeCues, parseJson3, parseTimedTextXml } from "../worker/transcript"
+import { dryRunReport, dHashFromGray, estimateTokens, keepChanged, mergeSnippets, parsePtsTimes } from "../../scripts/frames"
 
 const videoId = "GD07TrnIS0c"
 const entry = (bundled as Record<string, unknown>)[videoId]
-const summary = validateSummary(entry, videoId)
-const quiz = validateQuiz(entry, videoId)
+const legacySummary = validateLegacySummary(entry, videoId)
+const legacyQuiz = validateLegacyQuiz(entry, videoId)
+const explained = "এই অংশে ক্লাসে যা শেখানো হয়েছে তা ব্যাখ্যা করা হয়েছে, কেন সেটা দরকার এবং কোডটা কী করে।"
+const summary = {
+  v: 2 as const,
+  videoId,
+  title: "Class 04",
+  overview: "ফাংশন শেখানো হয়েছে যাতে একই কাজ বারবার না লিখে একটা ফরম্যাট বানিয়ে কল করা যায়।",
+  sections: [
+    { title: "ফাংশন কেন লাগে", body: explained, code: "def greet():\n    print(\"ভাই স্টোর\")", t: 40 },
+    { title: "parameter", body: explained, t: 674 },
+    { title: "return", body: explained, code: "def discount_amount(value):\n    return value * 0.05", output: "5", t: 1783 },
+  ],
+  code: [{ title: "greet", code: "def greet():\n    print(\"ভাই স্টোর\")\n\ngreet()", t: 365 }],
+  takeaways: ["একই কাজ রিপিট করব না।", "return ভ্যালু ফেরত পাঠায়।", "parameter আর argument আলাদা।", "কোড ইংরেজিতেই থাকে।"],
+  codeSource: "transcript" as const,
+}
+const quiz = { v: 2 as const, videoId, title: "Class 04 quiz", codeSource: "transcript" as const, quiz: legacyQuiz?.quiz ?? [] }
 
 function memoryKv(): StudyKv & { store: Map<string, string> } {
   const store = new Map<string, string>()
@@ -46,13 +64,15 @@ function playerResponse() {
 }
 
 describe("bundled Class 04", () => {
-  it("matches the study schema", () => {
-    expect(summary?.points).toHaveLength(8)
-    expect(summary?.takeaways.length).toBeGreaterThanOrEqual(3)
-    expect(quiz?.quiz).toHaveLength(8)
-    expect(quiz?.quiz.every(question => question.options.length === 4)).toBe(true)
-    expect(bundledStudy(videoId).summary?.overview).toContain("ফাংশন")
-    expect(bundledStudy(videoId).quiz?.quiz[0]?.q).toBeTruthy()
+  it("keeps the short offline note and accepts a rich note", () => {
+    expect(legacySummary?.points).toHaveLength(8)
+    expect(legacyQuiz?.quiz).toHaveLength(8)
+    expect(validateSummary(entry, videoId)).toBeNull()
+    expect(bundledStudy(videoId).summary).toBeUndefined()
+    expect(bundledStudy(videoId).legacySummary?.overview).toContain("ফাংশন")
+    expect(bundledStudy(videoId).legacyQuiz?.quiz[0]?.q).toBeTruthy()
+    expect(validateSummary(summary, videoId)?.code[0]?.code).toContain("def greet")
+    expect(validateQuiz(quiz, videoId)?.quiz).toHaveLength(8)
     expect(bundledStudy("not-an-id")).toEqual({})
     expect(formatStudyTime(40)).toBe("0:40")
     expect(formatStudyTime(365)).toBe("6:05")
@@ -61,9 +81,9 @@ describe("bundled Class 04", () => {
 
   it("rejects a brief that is too short", () => {
     const broken = structuredClone(summary)
-    broken?.points.splice(0, 4)
+    broken.sections.splice(0, 2)
     expect(validateSummary(broken, videoId)).toBeNull()
-    expect(validateQuiz({ title: "x", quiz: [] }, videoId)).toBeNull()
+    expect(validateQuiz({ title: "x", quiz: [], codeSource: "transcript" }, videoId)).toBeNull()
   })
 })
 
@@ -89,13 +109,22 @@ describe("captions", () => {
 })
 
 describe("gemini request", () => {
-  it("sends a transcript as text and a video URL as fileData", () => {
-    const withTranscript = geminiBody({ type: "summary", youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`, transcript: "[40] ফাংশন", repair: false })
-    expect(JSON.stringify(withTranscript)).toContain("Bangla")
-    expect(JSON.stringify(withTranscript)).not.toContain("fileData")
-    const withVideo = geminiBody({ type: "quiz", youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`, transcript: null, repair: true })
-    const part = withVideo.contents[0].parts[0] as { fileData: { fileUri: string; mimeType: string } }
-    expect(part.fileData).toEqual({ mimeType: "video/mp4", fileUri: `https://www.youtube.com/watch?v=${videoId}` })
+  it("keeps a normal note on the transcript and sends video only in video mode", () => {
+    const withTranscript = geminiBody({ type: "summary", transcript: "[40] ফাংশন", repair: false, mode: "transcript" })
+    const transcriptJson = JSON.stringify(withTranscript)
+    expect(transcriptJson).toContain("Bangla")
+    expect(transcriptJson).toContain("cannot see the screen")
+    expect(transcriptJson).toContain("verbatim")
+    expect(transcriptJson).not.toContain("fileData")
+    const withVideo = geminiBody({
+      type: "summary", transcript: "[40] ফাংশন", repair: false, mode: "video",
+      youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`, segment: { start: 0, end: 900 },
+    })
+    const part = withVideo.contents[0].parts[0] as { fileData: { fileUri: string }; mediaResolution: { level: string }; videoMetadata: { startOffset: { seconds: number } } }
+    expect(part.fileData.fileUri).toBe(`https://www.youtube.com/watch?v=${videoId}`)
+    expect(part.mediaResolution).toEqual({ level: "MEDIA_RESOLUTION_LOW" })
+    expect(part.videoMetadata.startOffset.seconds).toBe(0)
+    expect(videoSegments(2000).map(part => part.end)).toEqual([900, 1800, 2000])
     expect(geminiText({ candidates: [{ content: { parts: [{ text: "{\"ok\":true}" }] } }] })).toBe("{\"ok\":true}")
     expect(geminiText({ promptFeedback: { blockReason: "OTHER" } })).toBeNull()
   })
@@ -109,7 +138,7 @@ describe("worker", () => {
     expect(allowedOrigin("https://raihan-ios.github.io.evil.example")).toBeNull()
     const request = new Request("https://worker.test/api/health", { headers: { "CF-Connecting-IP": "203.0.113.9" } })
     expect(clientAddress(request)).toBe("203.0.113.9")
-    expect(studyCacheKey(videoId, "summary")).toBe(`study:${videoId}:summary`)
+    expect(studyCacheKey(videoId, "summary")).toBe(`study:v2:${videoId}:summary`)
   })
 
   it("returns a cached summary without calling Gemini", async () => {
@@ -143,28 +172,83 @@ describe("worker", () => {
     expect(kv.store.get(studyCacheKey(videoId, "summary"))).toContain(videoId)
   })
 
-  it("falls back to the YouTube URL when captions are blocked", async () => {
+  it("does not send the video when captions are blocked and video input is off", async () => {
     const kv = memoryKv()
-    const bodies: string[] = []
-    const fetchImpl: typeof fetch = async (input, init) => {
+    let geminiCalls = 0
+    const fetchImpl: typeof fetch = async input => {
       const url = String(input)
-      if (typeof init?.body === "string") bodies.push(init.body)
-      if (url.includes("youtube.com")) return new Response("blocked", { status: 403 })
-      if (url.includes(":generateContent")) return geminiResult(quiz)
-      return new Response("missing", { status: 404 })
+      if (url.includes(":generateContent")) geminiCalls += 1
+      return new Response("blocked", { status: 403 })
     }
     const response = await handleRequest(post({ videoId, type: "quiz" }), env(kv), { fetchImpl, now: () => 0 })
+    expect(await response.text()).toContain("prepare script")
+    expect(geminiCalls).toBe(0)
+  })
+
+  it("falls back to the transcript when an unlisted video returns 403", async () => {
+    const kv = memoryKv()
+    const bodies: string[] = []
+    let geminiCalls = 0
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input)
+      const captions = captionResponse(url)
+      if (captions) return captions
+      if (typeof init?.body === "string") bodies.push(init.body)
+      geminiCalls += 1
+      if (geminiCalls === 1) {
+        return new Response(JSON.stringify({ error: { status: "PERMISSION_DENIED", message: "The caller does not have permission" } }), { status: 403 })
+      }
+      return geminiResult(summary)
+    }
+    const response = await handleRequest(post({ videoId, type: "summary" }), { ...env(kv), GEMINI_VIDEO_INPUT: "true" }, { fetchImpl, now: () => 0 })
+    const text = await response.text()
+    expect(text).toContain("\"codeSource\":\"transcript\"")
+    expect(bodies[0]).toContain("fileData")
+    expect(bodies[1]).not.toContain("fileData")
+    expect(bodies[0]).toContain("MEDIA_RESOLUTION_LOW")
+  })
+
+  it("retries a 503 and then returns the note", async () => {
+    const kv = memoryKv()
+    let geminiCalls = 0
+    const fetchImpl: typeof fetch = async input => {
+      const captions = captionResponse(String(input))
+      if (captions) return captions
+      geminiCalls += 1
+      return geminiCalls < 3 ? new Response("busy", { status: 503 }) : geminiResult({ ...summary, usageIgnored: true })
+    }
+    const response = await handleRequest(post({ videoId, type: "summary" }), env(kv), { fetchImpl, now: () => 0, sleep: async () => {} })
     expect(await response.text()).toContain("event: result")
-    const request = JSON.parse(bodies.find(body => body.includes("fileData")) ?? "{}") as { contents: { parts: { fileData?: { fileUri: string } }[] }[] }
-    expect(request.contents[0].parts[0].fileData?.fileUri).toBe(`https://www.youtube.com/watch?v=${videoId}`)
+    expect(geminiCalls).toBe(3)
+  })
+
+  it("splits a long public video into 15 minute ranges", async () => {
+    const kv = memoryKv()
+    const seen: number[] = []
+    const watching: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.includes("youtubei")) return playerResponse()
+      if (url.includes("timedtext")) {
+        return new Response(JSON.stringify({ events: [
+          { tStartMs: 1000, segs: [{ utf8: "শুরু" }] },
+          { tStartMs: 2_000_000, segs: [{ utf8: "শেষ" }] },
+        ] }))
+      }
+      const body = JSON.parse(String(init?.body)) as { contents: { parts: { videoMetadata?: { startOffset?: { seconds?: number } } }[] }[] }
+      seen.push(body.contents[0].parts[0].videoMetadata?.startOffset?.seconds ?? -1)
+      return geminiResult(summary)
+    }
+    const response = await handleRequest(post({ videoId, type: "summary" }), { ...env(kv), GEMINI_VIDEO_INPUT: "true" }, { fetchImpl: watching, now: () => 0 })
+    expect(await response.text()).toContain("\"codeSource\":\"video\"")
+    expect(seen).toEqual([0, 900, 1800])
   })
 
   it("retries once when the model JSON does not match the schema", async () => {
     const kv = memoryKv()
     let calls = 0
     const fetchImpl: typeof fetch = async input => {
-      const url = String(input)
-      if (url.includes("youtube.com")) return new Response("blocked", { status: 403 })
+      const captions = captionResponse(String(input))
+      if (captions) return captions
       calls += 1
       return geminiResult(calls === 1 ? { title: "খালি" } : summary)
     }
@@ -177,7 +261,8 @@ describe("worker", () => {
     const kv = memoryKv()
     const fetchImpl: typeof fetch = async input => {
       const url = String(input)
-      if (url.includes("youtube.com")) return new Response("", { status: 404 })
+      const captions = captionResponse(url)
+      if (captions) return captions
       expect(url).toContain("models/gemini-3.5-flash:generateContent")
       return new Response(JSON.stringify({ error: { message: "models/gemini-3.5-flash is not found for generateContent." } }), {
         status: 404,
@@ -191,11 +276,26 @@ describe("worker", () => {
     expect(text).toContain("is not found")
   })
 
+  it("includes the fetch error when Gemini cannot be reached", async () => {
+    const kv = memoryKv()
+    const fetchImpl: typeof fetch = async input => {
+      const captions = captionResponse(String(input))
+      if (captions) return captions
+      throw new TypeError("Failed to fetch")
+    }
+    const response = await handleRequest(post({ videoId, type: "summary" }), env(kv), { fetchImpl, now: () => 0 })
+    const text = await response.text()
+    expect(text).toContain("TypeError")
+    expect(text).toContain("Failed to fetch")
+    expect(text).not.toContain("AIza")
+  })
+
   it("reports a Gemini quota error without a second call", async () => {
     const kv = memoryKv()
     let calls = 0
     const fetchImpl: typeof fetch = async input => {
-      if (String(input).includes("youtube.com")) return new Response("", { status: 404 })
+      const captions = captionResponse(String(input))
+      if (captions) return captions
       calls += 1
       return geminiResult({}, 429)
     }
@@ -229,7 +329,9 @@ describe("worker", () => {
     const kv = memoryKv()
     const deps = { fetchImpl: fetch, now: () => 0 }
     expect((await handleRequest(new Request("https://worker.test/api/generate", { method: "POST", body: "{" }), env(kv), deps)).status).toBe(400)
-    expect((await handleRequest(post({ videoId: "short", type: "summary" }), env(kv), deps)).status).toBe(400)
+    const rejected = await handleRequest(post({ videoId: "short", type: "summary" }), env(kv), deps)
+    expect(rejected.status).toBe(400)
+    expect(await rejected.json()).toMatchObject({ error: expect.stringContaining("11-character") })
     const denied = await handleRequest(post({ videoId, type: "summary" }, "https://evil.example"), env(kv), deps)
     expect(denied.status).toBe(403)
     const preflight = await handleRequest(new Request("https://worker.test/api/generate", {
@@ -282,17 +384,43 @@ describe("browser client", () => {
     })
     saveCachedStudy(videoId, "quiz", quiz!)
     expect(cachedStudy(videoId).quiz?.quiz).toHaveLength(8)
-    store.set("arc-study-cache-v1", "{")
+    store.set("arc-study-cache-v2", "{")
     expect(cachedStudy(videoId)).toEqual({})
     vi.unstubAllGlobals()
   })
 })
+
+function captionResponse(url: string) {
+  if (url.includes("youtubei")) return playerResponse()
+  if (url.includes("timedtext")) return new Response(JSON.stringify({ events: [{ tStartMs: 40000, segs: [{ utf8: "ফাংশন কল" }] }] }))
+  return null
+}
 
 function post(body: unknown, origin: string | null = null, ip = "203.0.113.4") {
   const headers = new Headers({ "Content-Type": "application/json", "CF-Connecting-IP": ip })
   if (origin) headers.set("Origin", origin)
   return new Request("https://worker.test/api/generate", { method: "POST", headers, body: JSON.stringify(body) })
 }
+
+describe("frame preparation", () => {
+  it("drops near-duplicate frames and estimates low-resolution tokens", () => {
+    const same = dHashFromGray(new Uint8Array(72).fill(10))
+    const changed = dHashFromGray(Uint8Array.from({ length: 72 }, (_, index) => index))
+    const kept = keepChanged([
+      { t: 0, hash: same },
+      { t: 15, hash: same },
+      { t: 30, hash: changed },
+    ])
+    expect(kept.map(frame => frame.t)).toEqual([0, 30])
+    expect(estimateTokens(2, 400).total).toBe(2 * 280 + 100)
+    expect(mergeSnippets([[
+      { title: "greet", code: "def greet():\n    pass", t: 10 },
+      { title: "again", code: "def greet():\n    pass", t: 20 },
+    ]])).toHaveLength(1)
+    expect(dryRunReport({ videoId, sampled: 4, scene: 2, kept: 2, transcriptChars: 400 })).toContain("dry-run: no Gemini call")
+    expect(parsePtsTimes("pts_time:12.4")).toEqual([12])
+  })
+})
 
 describe("sse parser", () => {
   it("keeps a trailing partial event", () => {

@@ -1,17 +1,22 @@
 import bundled from "./data/tutorials.json"
 import { consumeSse } from "./sse"
 import {
-  isVideoId, stepLabel, validateQuiz, validateStudy, validateSummary,
-  type ProgressUpdate, type QuizDocument, type StudyDocument, type StudyStep, type StudyType, type SummaryDocument,
+  isVideoId, stepLabel, validateLegacyQuiz, validateLegacySummary, validateQuiz, validateStudy, validateSummary,
+  type LegacyQuiz, type LegacySummary, type ProgressUpdate, type QuizDocument, type StudyDocument, type StudyStep, type StudyType, type SummaryDocument,
 } from "./study-schema"
 
-const STORAGE_KEY = "arc-study-cache-v1"
+const STORAGE_KEY = "arc-study-cache-v2"
 const MAX_ENTRIES = 24
 
 type CacheEntry = { summary?: SummaryDocument; quiz?: QuizDocument; at: number }
 type CacheFile = Record<string, CacheEntry>
 
-export type StudyPair = { summary?: SummaryDocument; quiz?: QuizDocument }
+export type StudyPair = {
+  summary?: SummaryDocument
+  quiz?: QuizDocument
+  legacySummary?: LegacySummary
+  legacyQuiz?: LegacyQuiz
+}
 
 export class StudyClientError extends Error {
   constructor(message: string, readonly code: "unconfigured" | "failed" = "failed") {
@@ -29,9 +34,13 @@ export function bundledStudy(videoId: string): StudyPair {
   if (!isVideoId(videoId)) return {}
   const entry = (bundled as Record<string, unknown>)[videoId]
   if (!entry) return {}
+  const summary = validateSummary(entry, videoId) ?? undefined
+  const quiz = validateQuiz(entry, videoId) ?? undefined
   return {
-    summary: validateSummary(entry, videoId) ?? undefined,
-    quiz: validateQuiz(entry, videoId) ?? undefined,
+    summary,
+    quiz,
+    legacySummary: summary ? undefined : validateLegacySummary(entry, videoId) ?? undefined,
+    legacyQuiz: quiz ? undefined : validateLegacyQuiz(entry, videoId) ?? undefined,
   }
 }
 
@@ -137,7 +146,7 @@ export async function requestStudy(options: {
         if (update) options.onProgress(update)
       } else if (event.event === "error") {
         const message = payload && typeof payload === "object" && "message" in payload && typeof payload.message === "string"
-          ? payload.message.trim().slice(0, 300)
+          ? payload.message.trim().slice(0, 400)
           : "The study service could not finish this video."
         throw new StudyClientError(message || "The study service could not finish this video.")
       } else if (event.event === "result") {

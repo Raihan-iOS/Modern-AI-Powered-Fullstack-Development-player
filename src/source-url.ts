@@ -90,21 +90,109 @@ export function youtubeEmbedUrl(id: string, startSeconds = 0, origin?: string) {
   return `https://www.youtube.com/embed/${id}?${params}`
 }
 
-export function youtubeWatchUrlFromStream(url: string) {
-  let parsed: URL
-  try { parsed = new URL(url) } catch { return null }
-  if (parsed.protocol !== "https:" || !isGoogleVideoHost(parsed.hostname)) return null
-  const { pathname, searchParams } = parsed
-  const source = pathname.match(/\/source\/([^/]+)(?:\/|$)/)?.[1] ?? searchParams.get("source")
+export function isCanonicalVideoId(value: string) {
+  return youtubeIdPattern.test(value)
+}
+
+function googleVideoUrl(input: string) {
+  const url = parseSourceUrl(input)
+  if (!url) return null
+  const parsed = new URL(url)
+  return parsed.protocol === "https:" && isGoogleVideoHost(parsed.hostname) ? parsed : null
+}
+
+function labeledVideoId(parts: string[], labels: string[]) {
+  for (let index = 0; index < parts.length - 1; index++) {
+    if (labels.includes(parts[index]) && youtubeIdPattern.test(parts[index + 1])) return parts[index + 1]
+  }
+  return null
+}
+
+// A real YouTube id carried on a googlevideo URL. The 16-hex /id/ segment is an internal stream id and is not one of these.
+export function explicitStreamVideoId(input: string) {
+  const parsed = googleVideoUrl(input)
+  if (!parsed) return null
+  for (const name of ["v", "video_id", "docid"]) {
+    const value = parsed.searchParams.get(name)
+    if (value && youtubeIdPattern.test(value)) return value
+  }
+  return labeledVideoId(parsed.pathname.split("/").filter(Boolean), ["v", "video_id", "docid"])
+}
+
+// The previous player turned /id/<16 hex> into an 11-character string. That string is not a YouTube id.
+export function fabricatedStreamVideoId(input: string) {
+  const parsed = googleVideoUrl(input)
+  if (!parsed || explicitStreamVideoId(input)) return null
+  const source = parsed.pathname.match(/\/source\/([^/]+)(?:\/|$)/)?.[1] ?? parsed.searchParams.get("source")
   if (source !== "youtube") return null
-  const explicit = searchParams.get("video_id") ?? searchParams.get("v")
-  if (explicit && youtubeIdPattern.test(explicit)) return `https://www.youtube.com/watch?v=${explicit}`
-  const packed = pathname.match(/\/id\/([^/]+)(?:\/|$)/)?.[1] ?? searchParams.get("id")
+  const packed = parsed.pathname.match(/\/id\/([^/]+)(?:\/|$)/)?.[1] ?? parsed.searchParams.get("id")
   if (!packed || !/^[a-f0-9]{16}$/i.test(packed)) return null
   const bytes = (packed.match(/../g) ?? []).map(pair => Number.parseInt(pair, 16))
   if (bytes.some(byte => Number.isNaN(byte))) return null
   const videoId = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-  return youtubeIdPattern.test(videoId) ? `https://www.youtube.com/watch?v=${videoId}` : null
+  return youtubeIdPattern.test(videoId) ? videoId : null
+}
+
+export function youtubeWatchUrlFromStream(url: string) {
+  const id = explicitStreamVideoId(url)
+  return id ? `https://www.youtube.com/watch?v=${id}` : null
+}
+
+export function isEphemeralGoogleStream(input: string) {
+  return Boolean(googleVideoUrl(input) && !explicitStreamVideoId(input))
+}
+
+export function sourceKind(url: string): "native" | "hls" | "youtube" {
+  const { hostname, pathname } = new URL(url)
+  if (isYouTubeHost(hostname)) return "youtube"
+  if (/\.m3u8$/i.test(pathname) || /manifest\/hls/i.test(pathname)) return "hls"
+  return "native"
+}
+
+export type NormalizableItem = {
+  url: string
+  kind: "native" | "hls" | "youtube"
+  originalHlsUrl?: string
+  originalMediaUrl?: string
+  sourceVideoId?: string
+}
+
+export function normalizeSourceItem<T extends NormalizableItem>(item: T): T {
+  const original = item.originalHlsUrl ?? item.originalMediaUrl
+  if (item.kind === "youtube") {
+    const id = youtubeVideoId(item.url)
+    if (id && original && fabricatedStreamVideoId(original) === id && !explicitStreamVideoId(original)) {
+      return {
+        ...item,
+        url: original,
+        kind: sourceKind(original),
+        sourceVideoId: undefined,
+        originalHlsUrl: item.originalHlsUrl === original ? undefined : item.originalHlsUrl,
+        originalMediaUrl: item.originalMediaUrl === original ? undefined : item.originalMediaUrl,
+      }
+    }
+    if (id) {
+      return { ...item, url: youtubePlaybackUrl(item.url) ?? item.url, kind: "youtube", sourceVideoId: id }
+    }
+    return { ...item, sourceVideoId: undefined }
+  }
+  const explicit = youtubeVideoId(item.url) ?? explicitStreamVideoId(item.url)
+  if (explicit) {
+    const playback = youtubePlaybackUrl(item.url) ?? `https://www.youtube.com/watch?v=${explicit}`
+    return {
+      ...item,
+      url: playback,
+      kind: "youtube",
+      sourceVideoId: explicit,
+      originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
+      originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
+    }
+  }
+  const saved = item.sourceVideoId
+  if (saved && isCanonicalVideoId(saved) && !(original && fabricatedStreamVideoId(original) === saved)) {
+    return { ...item, sourceVideoId: saved }
+  }
+  return { ...item, sourceVideoId: undefined }
 }
 
 export function googleVideoItag(url: string) {

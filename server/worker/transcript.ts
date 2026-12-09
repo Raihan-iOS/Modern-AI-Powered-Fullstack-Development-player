@@ -95,18 +95,32 @@ export function chooseTrack(tracks: CaptionTrack[]): CaptionTrack | null {
 }
 
 export function cuesToPrompt(cues: Cue[], maxChars = 70000) {
-  const lines: string[] = []
-  let size = 0
-  for (const cue of cues) {
-    const line = `[${cue.t}] ${cue.text}`
-    if (size + line.length + 1 > maxChars) {
-      lines.push("[truncated]")
-      break
+  const lines = cues.map(cue => `[${cue.t}] ${cue.text}`)
+  const full = lines.join("\n")
+  if (full.length <= maxChars) return full
+  let count = lines.length
+  while (count > 1) {
+    const step = lines.length / count
+    const picked: string[] = []
+    let previous = -1
+    for (let index = 0; index < count; index++) {
+      const at = Math.min(lines.length - 1, Math.floor(index * step))
+      if (at === previous) continue
+      previous = at
+      picked.push(lines[at])
     }
-    lines.push(line)
-    size += line.length + 1
+    const text = picked.join("\n")
+    if (text.length <= maxChars) return `${text}\n[transcript sampled across the class to stay within the token budget]`
+    count = Math.floor(count * 0.75)
   }
-  return lines.join("\n")
+  return lines[0]?.slice(0, maxChars) ?? ""
+}
+
+export function transcriptWindow(transcript: string, start: number, end: number) {
+  return transcript.split("\n").filter(line => {
+    const time = Number(/^\[(\d+)\]/.exec(line)?.[1])
+    return Number.isFinite(time) && time >= start && time <= end
+  }).join("\n")
 }
 
 function tracksFromPlayer(payload: unknown): CaptionTrack[] {
