@@ -41,6 +41,22 @@
       "kind": "youtube",
       "addedAt": 1796800096141,
       "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "1b985fd4-4030-40a3-8960-dff136d7f192",
+      "url": "https://www.youtube.com/watch?v=e26Gi4qopz4",
+      "title": "Class 06 Recording — Object Oriented Programming",
+      "kind": "youtube",
+      "addedAt": 1797274009778,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "88267123-0ce4-49bc-85b0-24ec8a556e17",
+      "url": "https://www.youtube.com/watch?v=J5Agq2wsyas",
+      "title": "Class 07 Recording — File & Error Handling",
+      "kind": "youtube",
+      "addedAt": 1797274009779,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
     }
   ],
   "folders": [
