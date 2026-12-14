@@ -1,5 +1,5 @@
 import * as Menu from "@radix-ui/react-dropdown-menu"
-import { ArrowLeft, ChevronRight, CirclePlay, Download, Ellipsis, Film, Folder, FolderInput, FolderPlus, Inbox, Link2, ListVideo, Pause, Pencil, Radio, Trash2, Upload, X } from "lucide-react"
+import { ArrowLeft, ChevronRight, CirclePlay, Download, Ellipsis, Film, Folder, FolderInput, FolderPlus, Inbox, Link2, ListVideo, Pause, Pencil, Radio, RotateCcw, Trash2, Upload, X } from "lucide-react"
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react"
 import type { VideoAnalysis } from "./analysis-client"
 import { folderPath } from "./playlist-folders"
@@ -36,6 +36,7 @@ type Props = {
   onRemove: (id: string) => void
   onExport: () => void
   onImport: (file: File) => Promise<string>
+  onRestore: () => string
 }
 
 type Editor = { kind: "new"; parentId?: string } | { kind: "folder" | "video"; id: string }
@@ -217,6 +218,7 @@ export function PlaylistDrawer(props: Props) {
             catch (error) { setBackupMessage(error instanceof Error ? error.message : "Could not import the backup.") }
           }} />
           {backupMessage && <p role="status">{backupMessage}</p>}
+          <button className="drawer-button restore-course" type="button" onClick={() => setBackupMessage(props.onRestore())}><RotateCcw /> Restore course videos</button>
           <div className="backup-actions">
             <button className="drawer-button" type="button" onClick={props.onExport}><Download /> Export backup</button>
             <button className="drawer-button" type="button" onClick={() => backupInput.current?.click()}><Upload /> Import backup</button>
