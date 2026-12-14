@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import defaultLibrary from "../../src/data/defaultLibrary.json"
-import { classRestoreMigration, mergeBundledLibrary, restoreBundledLibrary, type BundledSeen } from "../../src/bundled-library"
+import { arrangeCourseFolder, classRestoreMigration, mergeBundledLibrary, restoreBundledLibrary, type BundledSeen } from "../../src/bundled-library"
 import { fabricatedStreamVideoId } from "../../src/source-url"
 
 const folderId = "99239886-32fe-434d-86d9-f9dd18d6ef80"
@@ -278,5 +278,80 @@ describe("deleted Class 04 and Class 05", () => {
     expect(withVideo(again.playlist, class04)).toHaveLength(1)
     expect(withVideo(again.playlist, class05)).toHaveLength(1)
     expect(again.playlist).toHaveLength(restored.playlist.length)
+  })
+})
+
+describe("course folder order", () => {
+  const titles = [
+    "Class 01 Recording — Setup & AI Tools Introduction",
+    "Class 02 Recording — Python Fundamentals",
+    "Class 03 Recording — Control Flow & Loops",
+    "Class 04 Recording — Functions & Modules",
+    "Class 05 Recording — Data Structures",
+    "Class 06 Recording — Object Oriented Programming",
+    "Class 07 Recording — File & Error Handling",
+  ]
+
+  it("orders a fresh library as Class 01 through 07 without the stray title mark", () => {
+    const seeded = mergeBundledLibrary(null)
+    expect(seeded.playlist.map(item => item.title)).toEqual(titles)
+  })
+
+  it("reorders a saved library so Class 04 and 05 sit between 03 and 06", () => {
+    const byVideo = (id: string) => bundleItems.find(item => item.url.includes(id))!
+    const class01 = { ...byVideo("sWBs7Dyi2PQ"), title: "· Class 01 Recording — Setup & AI Tools Introduction" }
+    const class03 = { ...byVideo("QRse0Zeba4Q"), title: "· Class 03 Recording — Control Flow & Loops" }
+    const renamed = { ...byVideo("44OGZ93MIdI"), title: "Intro session" }
+    const manualA = { id: "11111111-1111-4111-8111-111111111111", url: "https://example.com/notes.mp4", title: "Lab notes", kind: "native" as const, addedAt: 1, folderId }
+    const manualB = { id: "22222222-2222-4222-8222-222222222222", url: "https://example.com/scratch.mp4", title: "Class 04 scratch pad", kind: "native" as const, addedAt: 2, folderId }
+    const unfiled = { id: "33333333-3333-4333-8333-333333333333", url: "https://example.com/clip.mp4", title: "Unfiled clip", kind: "native" as const, addedAt: 3 }
+    const loaded = mergeBundledLibrary(library([
+      class01,
+      manualA,
+      renamed,
+      class03,
+      byVideo("e26Gi4qopz4"),
+      byVideo("J5Agq2wsyas"),
+      unfiled,
+      byVideo("GD07TrnIS0c"),
+      byVideo("2_00reqLDkg"),
+      manualB,
+    ], { migrations: [classRestoreMigration], activeId: class01.id }))
+    expect(loaded.playlist.filter(item => item.folderId === folderId).map(item => item.title)).toEqual([
+      titles[0],
+      "Intro session",
+      titles[2],
+      titles[3],
+      titles[4],
+      titles[5],
+      titles[6],
+      "Lab notes",
+      "Class 04 scratch pad",
+    ])
+    expect(loaded.playlist.findIndex(item => item.id === unfiled.id)).toBe(6)
+    expect(loaded.playlist.find(item => item.url.includes("sWBs7Dyi2PQ"))?.title.startsWith("·")).toBe(false)
+  })
+
+  it("slots a later bundled class after Class 07 and leaves other videos in place", () => {
+    const course = (number: string, id: string) => ({
+      id: `${id}0000-0000-4000-8000-000000000000`.slice(0, 36),
+      url: `https://www.youtube.com/watch?v=${id}`,
+      title: `Class ${number} Recording`,
+      kind: "youtube" as const,
+      addedAt: 1,
+      folderId,
+    })
+    const bundle = [course("01", "aaaaaaaaaaa"), course("07", "bbbbbbbbbbb"), course("08", "ccccccccccc")]
+    const manual = { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", url: "https://example.com/hours.mp4", title: "Office hours", kind: "native" as const, addedAt: 2, folderId }
+    const elsewhere = { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", url: "https://example.com/else.mp4", title: "Elsewhere", kind: "native" as const, addedAt: 3 }
+    const playlist = [course("07", "bbbbbbbbbbb"), manual, elsewhere, course("01", "aaaaaaaaaaa"), course("08", "ccccccccccc")]
+    const ordered = arrangeCourseFolder(playlist, bundle)
+    expect(ordered.filter(item => item.folderId === folderId).map(item => item.title)).toEqual([
+      "Class 01 Recording",
+      "Class 07 Recording",
+      "Class 08 Recording",
+      "Office hours",
+    ])
+    expect(ordered.findIndex(item => item.id === elsewhere.id)).toBe(2)
   })
 })

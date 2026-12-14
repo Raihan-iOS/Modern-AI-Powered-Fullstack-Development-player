@@ -2,6 +2,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu"
 import { ArrowLeft, ChevronRight, CirclePlay, Download, Ellipsis, Film, Folder, FolderInput, FolderPlus, Inbox, Link2, ListVideo, Pause, Pencil, Radio, RotateCcw, Trash2, Upload, X } from "lucide-react"
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react"
 import type { VideoAnalysis } from "./analysis-client"
+import { arrangeCourseFolder } from "./bundled-library"
 import { folderPath } from "./playlist-folders"
 
 export type SourceKind = "native" | "hls" | "youtube"
@@ -57,7 +58,7 @@ export function PlaylistDrawer(props: Props) {
   const folderToDelete = folders.find(item => item.id === confirmDelete)
   const path = folderPath(folders, folder?.id)
   const childFolders = folders.filter(item => item.parentId === folder?.id)
-  const visibleItems = items.filter(item => folder ? item.folderId === folder.id : !folders.some(entry => entry.id === item.folderId))
+  const visibleItems = arrangeCourseFolder(items).filter(item => folder ? item.folderId === folder.id : !folders.some(entry => entry.id === item.folderId))
   const nameLabel = editor?.kind === "video" ? "Video title" : "Folder name"
 
   useEffect(() => {
