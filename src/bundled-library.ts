@@ -29,6 +29,8 @@ export type SeededLibrary = {
 // Re-adds Class 04 and Class 05 once for libraries that lost them while bundledSeen blocked a re-add.
 export const classRestoreMigration = "restore-class-04-05"
 const restoredClassVideoIds = ["GD07TrnIS0c", "2_00reqLDkg"]
+const courseFolderId = "99239886-32fe-434d-86d9-f9dd18d6ef80"
+const leadingCourseMark = /^[\u00b7\u2022\u2219\u30fb]\s+/
 
 const emptySeen = (): BundledSeen => ({ itemIds: [], folderIds: [], sources: [] })
 
@@ -280,6 +282,57 @@ function healSavedStreams(saved: PlaylistItem[], bundle: PlaylistItem[]) {
   })
 }
 
+function canonicalCourseTitle(title: string) {
+  return title.replace(leadingCourseMark, "").trim()
+}
+
+function courseOrderIndex(item: PlaylistItem, course: PlaylistItem[]) {
+  const id = youtubeVideoId(item.url)
+  if (id) {
+    const index = course.findIndex(entry => youtubeVideoId(entry.url) === id)
+    if (index >= 0) return index
+  }
+  const number = classNumber(item.title)
+  if (!number) return null
+  const matches = course.flatMap((entry, index) => classNumber(entry.title) === number ? [index] : [])
+  if (matches.length !== 1) return null
+  const title = titleKey(item.title)
+  const bundledTitle = titleKey(course[matches[0]].title)
+  const bare = title === `class ${number}` || title === `class ${number.padStart(2, "0")}`
+  return title === bundledTitle || bare ? matches[0] : null
+}
+
+function tidyCourseTitle(item: PlaylistItem, course: PlaylistItem[]) {
+  const id = youtubeVideoId(item.url)
+  const match = id ? course.find(entry => youtubeVideoId(entry.url) === id) : undefined
+  if (!match) return item
+  const canonical = canonicalCourseTitle(match.title)
+  if (titleKey(canonicalCourseTitle(item.title)) !== titleKey(canonical)) return item
+  return item.title === canonical ? item : { ...item, title: canonical }
+}
+
+// Course classes follow defaultLibrary order (Class 01, 02, … including later classes).
+// Other videos in that folder keep their relative order after the classes.
+export function arrangeCourseFolder(playlist: PlaylistItem[], bundlePlaylist: PlaylistItem[] = bundled()?.playlist ?? []): PlaylistItem[] {
+  const course = bundlePlaylist.filter(item => item.folderId === courseFolderId)
+  if (!course.length) return playlist
+  const tidied = playlist.map(item => tidyCourseTitle(item, course))
+  const slots: number[] = []
+  tidied.forEach((item, index) => { if (item.folderId === courseFolderId) slots.push(index) })
+  if (slots.length < 2) return tidied
+  const ordered = slots.map(index => ({ item: tidied[index], index })).sort((a, b) => {
+    const ai = courseOrderIndex(a.item, course)
+    const bi = courseOrderIndex(b.item, course)
+    if (ai !== null && bi !== null) return ai - bi || a.index - b.index
+    if (ai !== null) return -1
+    if (bi !== null) return 1
+    return a.index - b.index
+  })
+  const next = [...tidied]
+  slots.forEach((slot, index) => { next[slot] = ordered[index].item })
+  return next
+}
+
 function mergePlaylist(saved: PlaylistItem[], bundle: PlaylistItem[], seen: BundledSeen) {
   const ids = new Set(saved.map(item => item.id))
   const urls = new Set(saved.map(item => item.url))
@@ -320,7 +373,7 @@ export function mergeBundledLibrary(saved: SavedLibrary | null): SeededLibrary {
   }
   if (!saved) {
     return {
-      playlist: bundle.playlist.map(item => normalizeSourceItem(item)),
+      playlist: arrangeCourseFolder(bundle.playlist.map(item => normalizeSourceItem(item)), bundle.playlist),
       folders: bundle.folders,
       activeId: bundle.activeId,
       bundledSeen: remember(bundle, emptySeen()),
@@ -333,7 +386,7 @@ export function mergeBundledLibrary(saved: SavedLibrary | null): SeededLibrary {
   const collapsed = collapseYouTubeDuplicates(healed, progress, activeId)
   const restored = restoreMissingClasses(collapsed.playlist, folders, bundle, migrations)
   return {
-    playlist: mergePlaylist(restored.playlist, bundle.playlist, seen).map(item => normalizeSourceItem(item)),
+    playlist: arrangeCourseFolder(mergePlaylist(restored.playlist, bundle.playlist, seen).map(item => normalizeSourceItem(item)), bundle.playlist),
     folders: mergeFolders(restored.folders, bundle.folders, seen),
     activeId: collapsed.activeId,
     bundledSeen: remember(bundle, seen),
@@ -369,7 +422,7 @@ export function restoreBundledLibrary(current: {
   const healed = healSavedStreams(current.playlist, bundle.playlist)
   const collapsed = collapseYouTubeDuplicates(healed, progress, current.activeId)
   return {
-    playlist: mergePlaylist(collapsed.playlist, bundle.playlist, seen).map(item => normalizeSourceItem(item)),
+    playlist: arrangeCourseFolder(mergePlaylist(collapsed.playlist, bundle.playlist, seen).map(item => normalizeSourceItem(item)), bundle.playlist),
     folders: mergeFolders(current.folders, bundle.folders, seen),
     activeId: collapsed.activeId,
     bundledSeen: remember(bundle, seen),
