@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
-  explicitStreamVideoId, fabricatedStreamVideoId, isEphemeralGoogleStream, normalizeSourceItem,
-  youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, youtubeWatchUrlFromStream,
+  expiredStreamMessage, explicitStreamVideoId, fabricatedStreamVideoId, isEphemeralGoogleStream,
+  isGoogleVideoStreamUrl, normalizeSourceItem, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds,
+  youtubeVideoId, youtubeWatchUrlFromStream,
 } from "../../src/source-url"
 
 const id = "GD07TrnIS0c"
@@ -69,5 +70,35 @@ describe("googlevideo streams", () => {
     expect(item.kind).toBe("youtube")
     expect(item.sourceVideoId).toBe(id)
     expect(item.originalHlsUrl).toBe(`${manifest}?v=${id}`)
+  })
+
+  it("plays a YouTube URL in the YouTube player when kind was left as hls", () => {
+    const fake = fabricatedStreamVideoId(manifest)
+    const item = normalizeSourceItem({
+      url: `https://www.youtube.com/watch?v=${id}&t=15s`,
+      kind: "hls" as const,
+      sourceVideoId: fake ?? undefined,
+      originalHlsUrl: manifest,
+    })
+    expect(item.kind).toBe("youtube")
+    expect(item.url).toBe(`https://www.youtube.com/watch?v=${id}&t=15s`)
+    expect(item.sourceVideoId).toBe(id)
+  })
+
+  it("does not leave a googlevideo URL marked as a YouTube video", () => {
+    const fake = fabricatedStreamVideoId(manifest)
+    const item = normalizeSourceItem({
+      url: manifest,
+      kind: "youtube" as const,
+      sourceVideoId: fake ?? undefined,
+    })
+    expect(item.kind).toBe("hls")
+    expect(item.url).toBe(manifest)
+    expect(item.sourceVideoId).toBeUndefined()
+    expect(isGoogleVideoStreamUrl(manifest)).toBe(true)
+    expect(isGoogleVideoStreamUrl(`https://rr3---sn-4g5e6nls.googlevideo.com/videoplayback?id=${fake}`)).toBe(true)
+    expect(isGoogleVideoStreamUrl(`https://www.youtube.com/watch?v=${id}`)).toBe(false)
+    expect(expiredStreamMessage).toBe("This stream link expired. Paste the YouTube link.")
+    expect(youtubeEmbedUrl(id, Number.POSITIVE_INFINITY)).not.toContain("start=")
   })
 })

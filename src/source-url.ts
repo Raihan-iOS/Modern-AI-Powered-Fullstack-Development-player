@@ -86,7 +86,7 @@ export function youtubeEmbedUrl(id: string, startSeconds = 0, origin?: string) {
   const params = new URLSearchParams({ enablejsapi: "1", controls: "0", disablekb: "1", rel: "0", playsinline: "1" })
   if (origin) params.set("origin", origin)
   const start = Math.floor(startSeconds)
-  if (start > 0) params.set("start", String(start))
+  if (Number.isFinite(start) && start > 0) params.set("start", String(start))
   return `https://www.youtube.com/embed/${id}?${params}`
 }
 
@@ -142,6 +142,17 @@ export function isEphemeralGoogleStream(input: string) {
   return Boolean(googleVideoUrl(input) && !explicitStreamVideoId(input))
 }
 
+// Temporary YouTube delivery URLs: the HLS manifest host, or a videoplayback file on any googlevideo host.
+export function isGoogleVideoStreamUrl(input: string) {
+  const parsed = googleVideoUrl(input)
+  if (!parsed) return false
+  if (parsed.hostname === "manifest.googlevideo.com") return true
+  const path = parsed.pathname.replace(/\/+$/, "") || "/"
+  return /(?:^|\/)videoplayback$/i.test(path)
+}
+
+export const expiredStreamMessage = "This stream link expired. Paste the YouTube link."
+
 export function sourceKind(url: string): "native" | "hls" | "youtube" {
   const { hostname, pathname } = new URL(url)
   if (isYouTubeHost(hostname)) return "youtube"
@@ -159,9 +170,11 @@ export type NormalizableItem = {
 
 export function normalizeSourceItem<T extends NormalizableItem>(item: T): T {
   const original = item.originalHlsUrl ?? item.originalMediaUrl
-  if (item.kind === "youtube") {
-    const id = youtubeVideoId(item.url)
-    if (id && original && fabricatedStreamVideoId(original) === id && !explicitStreamVideoId(original)) {
+  const fromUrl = youtubeVideoId(item.url)
+  // A YouTube URL always plays in the YouTube player. The one exception is an id this app
+  // invented from a googlevideo /id/<16 hex> segment: that link is put back on the stream.
+  if (fromUrl) {
+    if (original && fabricatedStreamVideoId(original) === fromUrl && !explicitStreamVideoId(original)) {
       return {
         ...item,
         url: original,
@@ -171,28 +184,26 @@ export function normalizeSourceItem<T extends NormalizableItem>(item: T): T {
         originalMediaUrl: item.originalMediaUrl === original ? undefined : item.originalMediaUrl,
       }
     }
-    if (id) {
-      return { ...item, url: youtubePlaybackUrl(item.url) ?? item.url, kind: "youtube", sourceVideoId: id }
-    }
-    return { ...item, sourceVideoId: undefined }
+    return { ...item, url: youtubePlaybackUrl(item.url) ?? item.url, kind: "youtube", sourceVideoId: fromUrl }
   }
-  const explicit = youtubeVideoId(item.url) ?? explicitStreamVideoId(item.url)
+  const explicit = explicitStreamVideoId(item.url)
   if (explicit) {
-    const playback = youtubePlaybackUrl(item.url) ?? `https://www.youtube.com/watch?v=${explicit}`
     return {
       ...item,
-      url: playback,
+      url: `https://www.youtube.com/watch?v=${explicit}`,
       kind: "youtube",
       sourceVideoId: explicit,
       originalHlsUrl: item.kind === "hls" ? item.url : item.originalHlsUrl,
       originalMediaUrl: item.kind === "native" ? item.url : item.originalMediaUrl,
     }
   }
+  const kind = item.kind === "youtube" ? sourceKind(item.url) : item.kind
   const saved = item.sourceVideoId
-  if (saved && isCanonicalVideoId(saved) && !(original && fabricatedStreamVideoId(original) === saved)) {
-    return { ...item, sourceVideoId: saved }
+  const inventedFrom = [item.url, original].some(url => Boolean(url && fabricatedStreamVideoId(url) === saved))
+  if (saved && isCanonicalVideoId(saved) && !inventedFrom) {
+    return { ...item, kind, sourceVideoId: saved }
   }
-  return { ...item, sourceVideoId: undefined }
+  return { ...item, kind, sourceVideoId: undefined }
 }
 
 export function googleVideoItag(url: string) {
