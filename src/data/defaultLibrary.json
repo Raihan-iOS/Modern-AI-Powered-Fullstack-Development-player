@@ -57,6 +57,22 @@
       "kind": "youtube",
       "addedAt": 1797274009779,
       "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "a0268019-e6d1-4c23-881f-eaa22517ba47",
+      "url": "https://www.youtube.com/watch?v=rYtH0uK4Qks",
+      "title": "Class 08 Recording — Python Recap 1",
+      "kind": "youtube",
+      "addedAt": 1797800395757,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "72616330-e63c-48fb-9264-549cf8ea5d60",
+      "url": "https://www.youtube.com/watch?v=CMMfcE4s_pU",
+      "title": "Class 09 Recording — Python Recap 2",
+      "kind": "youtube",
+      "addedAt": 1797800430569,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
     }
   ],
   "folders": [
