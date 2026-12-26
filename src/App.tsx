@@ -841,7 +841,7 @@ export function App() {
                     </DropdownMenu.Root>}
                   </div>
                   <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="rate-button" aria-label={`Playback speed ${rate} times`}><Gauge />{rate}×<ChevronDown /></button></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu" sideOffset={8} align="end"><DropdownMenu.Label>Playback speed</DropdownMenu.Label>{RATES.map(r => <DropdownMenu.Item className="menu-item" key={r} onSelect={() => changeRate(r)}>{r}×{rate === r && <Check />}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
-                  {finiteDuration > 0 && <span className="finish-eta" aria-live="polite">{formatFinishEta(finiteDuration, playbackPosition, rate)}</span>}
+                  {fullscreen && finiteDuration > 0 && <span className="finish-eta" aria-live="polite">{formatFinishEta(finiteDuration, playbackPosition, rate)}</span>}
                   <IconButton label="Picture in picture" portal={controlPortal} onClick={togglePip} disabled={activeOnYouTube}><PictureInPicture /></IconButton>
                   <IconButton label={downloadLabel} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
                   <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div><div className="shortcut"><span>Subtitles</span><kbd>C</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
@@ -850,6 +850,7 @@ export function App() {
               </div>
             </div>}
           </div>
+          {active && finiteDuration > 0 && !fullscreen && <p className="finish-eta" aria-live="polite">{formatFinishEta(finiteDuration, playbackPosition, rate)}</p>}
           {active && finiteDuration > 0 && <form className="jump-form" onSubmit={jumpToTime}>
             <label htmlFor="jump-time">Jump to time</label>
             <input id="jump-time" placeholder="1:23.5" value={jumpTime} onChange={event => setJumpTime(event.target.value)} />
