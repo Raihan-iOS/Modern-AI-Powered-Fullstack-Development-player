@@ -292,9 +292,10 @@ describe("course folder order", () => {
     "Class 07 Recording — File & Error Handling",
     "Class 08 Recording — Python Recap 1",
     "Class 09 Recording — Python Recap 2",
+    "Class 10 Recording — Prompt Engineering & AI Workflow",
   ]
 
-  it("orders a fresh library as Class 01 through 09 without the stray title mark", () => {
+  it("orders a fresh library as Class 01 through 10 without the stray title mark", () => {
     const seeded = mergeBundledLibrary(null)
     expect(seeded.playlist.map(item => item.title)).toEqual(titles)
   })
@@ -316,6 +317,7 @@ describe("course folder order", () => {
       byVideo("J5Agq2wsyas"),
       byVideo("rYtH0uK4Qks"),
       byVideo("CMMfcE4s_pU"),
+      byVideo("uYkc5tgh2so"),
       unfiled,
       byVideo("GD07TrnIS0c"),
       byVideo("2_00reqLDkg"),
@@ -331,10 +333,11 @@ describe("course folder order", () => {
       titles[6],
       titles[7],
       titles[8],
+      titles[9],
       "Lab notes",
       "Class 04 scratch pad",
     ])
-    expect(loaded.playlist.findIndex(item => item.id === unfiled.id)).toBe(8)
+    expect(loaded.playlist.findIndex(item => item.id === unfiled.id)).toBe(9)
     expect(loaded.playlist.find(item => item.url.includes("sWBs7Dyi2PQ"))?.title.startsWith("·")).toBe(false)
   })
 
@@ -365,7 +368,8 @@ describe("course folder order", () => {
 describe("bundled Class 08 and Class 09", () => {
   const class08 = "rYtH0uK4Qks"
   const class09 = "CMMfcE4s_pU"
-  const previous = bundleItems.filter(item => !item.url.includes(class08) && !item.url.includes(class09))
+  const class10 = "uYkc5tgh2so"
+  const previous = bundleItems.filter(item => !item.url.includes(class08) && !item.url.includes(class09) && !item.url.includes(class10))
 
   it("adds Class 08 and Class 09 after Class 07 for a library that already has Classes 01 through 07", () => {
     const saved = library(previous, {
@@ -397,9 +401,11 @@ describe("bundled Class 08 and Class 09", () => {
       "Class 07 Recording — File & Error Handling",
       "Class 08 Recording — Python Recap 1",
       "Class 09 Recording — Python Recap 2",
+      "Class 10 Recording — Prompt Engineering & AI Workflow",
     ])
     expect(loaded.bundledSeen.sources).toContain(`yt:${class08}`)
     expect(loaded.bundledSeen.sources).toContain(`yt:${class09}`)
+    expect(loaded.bundledSeen.sources).toContain(`yt:${class10}`)
 
     const again = mergeBundledLibrary({
       playlist: loaded.playlist,
@@ -423,5 +429,60 @@ describe("bundled Class 08 and Class 09", () => {
     })
     expect(withVideo(removed.playlist, class08)).toHaveLength(0)
     expect(withVideo(removed.playlist, class09)).toHaveLength(0)
+  })
+})
+
+describe("bundled Class 10", () => {
+  const class10 = "uYkc5tgh2so"
+  const previous = bundleItems.filter(item => !item.url.includes(class10))
+
+  it("adds Class 10 after Class 09 for a library that already has Classes 01 through 09", () => {
+    const saved = library(previous, {
+      activeId: previous[0]?.id ?? null,
+      progress: {},
+      migrations: [classRestoreMigration],
+      bundledSeen: seenFor(previous),
+    })
+    const loaded = mergeBundledLibrary(saved)
+    expect(withVideo(loaded.playlist, class10)).toEqual([expect.objectContaining({
+      url: `https://www.youtube.com/watch?v=${class10}`,
+      title: "Class 10 Recording — Prompt Engineering & AI Workflow",
+      kind: "youtube",
+      folderId,
+    })])
+    expect(loaded.playlist.filter(item => item.folderId === folderId).map(item => item.title)).toEqual([
+      "Class 01 Recording — Setup & AI Tools Introduction",
+      "Class 02 Recording — Python Fundamentals",
+      "Class 03 Recording — Control Flow & Loops",
+      "Class 04 Recording — Functions & Modules",
+      "Class 05 Recording — Data Structures",
+      "Class 06 Recording — Object Oriented Programming",
+      "Class 07 Recording — File & Error Handling",
+      "Class 08 Recording — Python Recap 1",
+      "Class 09 Recording — Python Recap 2",
+      "Class 10 Recording — Prompt Engineering & AI Workflow",
+    ])
+    expect(loaded.bundledSeen.sources).toContain(`yt:${class10}`)
+
+    const again = mergeBundledLibrary({
+      playlist: loaded.playlist,
+      folders: loaded.folders,
+      activeId: loaded.activeId,
+      bundledSeen: loaded.bundledSeen,
+      progress: loaded.progress,
+      migrations: loaded.migrations,
+    })
+    expect(withVideo(again.playlist, class10)).toHaveLength(1)
+    expect(again.playlist).toHaveLength(loaded.playlist.length)
+
+    const removed = mergeBundledLibrary({
+      playlist: again.playlist.filter(item => videoIdOf(item.url) !== class10),
+      folders: again.folders,
+      activeId: again.activeId,
+      bundledSeen: again.bundledSeen,
+      progress: again.progress,
+      migrations: again.migrations,
+    })
+    expect(withVideo(removed.playlist, class10)).toHaveLength(0)
   })
 })
