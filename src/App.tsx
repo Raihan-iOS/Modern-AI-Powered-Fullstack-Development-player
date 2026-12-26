@@ -17,6 +17,7 @@ import { classResourceFor } from "./class-resources"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
 import { canonicalYouTubeUrl, expiredStreamMessage, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isCanonicalVideoId, isEphemeralGoogleStream, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeVideoOnly, normalizeSourceItem, parseSourceUrl, sourceKind, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, fabricatedStreamVideoId } from "./source-url"
+import { durationDisplay, durationToggleLabel, formatFinishEta, formatTime, nextDurationMode, type DurationMode } from "./playback-time"
 
 type YoutubePlayer = {
   playVideo: () => void; pauseVideo: () => void; seekTo: (time: number, allow: boolean) => void
@@ -32,6 +33,7 @@ declare global { interface Window { YT?: { Player: new (node: HTMLElement, optio
 
 const STORAGE = "arc-player-state-v2"
 const LEGACY_STORAGE = "arc-player-state-v1"
+const DURATION_MODE_STORAGE = "arc-player-duration-mode"
 const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8, 10]
 const sample = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 const expiredMessage = expiredStreamMessage
@@ -58,10 +60,9 @@ function kindOf(url: string): SourceKind {
   return sourceKind(url)
 }
 
-function formatTime(value: number) {
-  if (!Number.isFinite(value)) return "0:00"
-  const h = Math.floor(value / 3600), m = Math.floor((value % 3600) / 60), s = Math.floor(value % 60)
-  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`
+function readDurationMode(): DurationMode {
+  try { return localStorage.getItem(DURATION_MODE_STORAGE) === "remaining" ? "remaining" : "total" }
+  catch { return "total" }
 }
 
 function sourceTitle(url: string, index: number) {
@@ -130,6 +131,7 @@ export function App() {
   const [input, setInput] = useState("")
   const [attachLink, setAttachLink] = useState("")
   const [playing, setPlaying] = useState(false), [time, setTime] = useState(0), [duration, setDuration] = useState(0)
+  const [durationMode, setDurationMode] = useState<DurationMode>(readDurationMode)
   const [scrub, setScrub] = useState<number | null>(null)
   const [videoOnly, setVideoOnly] = useState(false)
   const [jumpTime, setJumpTime] = useState("")
@@ -173,6 +175,14 @@ export function App() {
     setCaptionChoice(null)
   }
   const finiteDuration = Number.isFinite(duration) && duration > 0 ? duration : 0
+  const playbackPosition = scrub ?? time
+  const toggleDurationMode = () => {
+    setDurationMode(current => {
+      const next = nextDurationMode(current)
+      try { localStorage.setItem(DURATION_MODE_STORAGE, next) } catch { /* Keep the in-memory choice. */ }
+      return next
+    })
+  }
   const downloadableHls = active?.originalHlsUrl ?? (active?.kind === "hls" ? active.url : null)
   const downloadableMedia = active?.originalMediaUrl ?? (active?.kind === "native" ? active.url : null)
   const canDownload = Boolean(downloadableMedia || (downloadableHls && usesGoogleRelay(downloadableHls)))
@@ -798,15 +808,15 @@ export function App() {
             {playsOnYouTube(active) && soundBlocked && <button type="button" className="unmute-banner" onClick={unmutePlayback}><VolumeX />Unmute</button>}
             {active && <div className="controls">
               <div className="progress-row">
-                <span>{formatTime(scrub ?? time)}</span>
+                <span>{formatTime(playbackPosition)}</span>
                 <Slider.Root className="slider progress" min={0} max={finiteDuration || 1} step={0.1}
-                  disabled={!finiteDuration} value={[Math.min(scrub ?? time, finiteDuration)]}
+                  disabled={!finiteDuration} value={[Math.min(playbackPosition, finiteDuration)]}
                   onValueChange={([value]) => setScrub(value)}
                   onValueCommit={([value]) => { seekTo(value); setScrub(null) }}>
                   <Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track>
-                  <Slider.Thumb className="slider-thumb" aria-label="Playback position" aria-valuetext={`${(scrub ?? time).toFixed(1)} seconds`} />
+                  <Slider.Thumb className="slider-thumb" aria-label="Playback position" aria-valuetext={`${playbackPosition.toFixed(1)} seconds`} />
                 </Slider.Root>
-                <span>{finiteDuration ? formatTime(finiteDuration) : "–"}</span>
+                <button type="button" className="duration-toggle" disabled={!finiteDuration} aria-label={durationToggleLabel(durationMode)} title={durationToggleLabel(durationMode)} onClick={toggleDurationMode}>{durationDisplay(durationMode, finiteDuration, playbackPosition)}</button>
               </div>
               <div className="control-row">
                 <div className="control-group"><IconButton label="Back 5 seconds" onClick={() => seek(-5)}><span className="seek-icon"><RotateCcw /><span>5</span></span></IconButton><button className="play-button" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</button><IconButton label="Forward 5 seconds" onClick={() => seek(5)}><span className="seek-icon"><RotateCw /><span>5</span></span></IconButton><div className="volume-control"><IconButton label={effectivelyMuted ? "Unmute" : "Mute"} onClick={toggleMute}>{effectivelyMuted || volume === 0 ? <VolumeX /> : volume < .5 ? <Volume1 /> : <Volume2 />}</IconButton><Slider.Root className="slider volume" min={0} max={1} step={0.01} value={[effectivelyMuted ? 0 : volume]} onValueChange={v => changeVolume(v[0])}><Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track><Slider.Thumb className="slider-thumb" aria-label="Volume" /></Slider.Root></div></div>
@@ -831,6 +841,7 @@ export function App() {
                     </DropdownMenu.Root>}
                   </div>
                   <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="rate-button" aria-label={`Playback speed ${rate} times`}><Gauge />{rate}×<ChevronDown /></button></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu" sideOffset={8} align="end"><DropdownMenu.Label>Playback speed</DropdownMenu.Label>{RATES.map(r => <DropdownMenu.Item className="menu-item" key={r} onSelect={() => changeRate(r)}>{r}×{rate === r && <Check />}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
+                  {fullscreen && finiteDuration > 0 && <span className="finish-eta" aria-live="polite">{formatFinishEta(finiteDuration, playbackPosition, rate)}</span>}
                   <IconButton label="Picture in picture" portal={controlPortal} onClick={togglePip} disabled={activeOnYouTube}><PictureInPicture /></IconButton>
                   <IconButton label={downloadLabel} portal={controlPortal} onClick={download} disabled={!canDownload}><Download /></IconButton>
                   <DropdownMenu.Root><DropdownMenu.Trigger className="icon-button options-trigger" aria-label="More options"><MoreHorizontal /></DropdownMenu.Trigger><DropdownMenu.Portal container={controlPortal}><DropdownMenu.Content className="menu options-menu" sideOffset={8} align="end"><DropdownMenu.Label>Player shortcuts</DropdownMenu.Label><div className="shortcut"><span>Play / pause</span><kbd>Space</kbd></div><div className="shortcut"><span>Seek 5 seconds</span><kbd>← →</kbd></div><div className="shortcut"><span>Fullscreen</span><kbd>F</kbd></div><div className="shortcut"><span>Mute</span><kbd>M</kbd></div><div className="shortcut"><span>Subtitles</span><kbd>C</kbd></div></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
@@ -839,6 +850,7 @@ export function App() {
               </div>
             </div>}
           </div>
+          {active && finiteDuration > 0 && !fullscreen && <p className="finish-eta" aria-live="polite">{formatFinishEta(finiteDuration, playbackPosition, rate)}</p>}
           {active && finiteDuration > 0 && <form className="jump-form" onSubmit={jumpToTime}>
             <label htmlFor="jump-time">Jump to time</label>
             <input id="jump-time" placeholder="1:23.5" value={jumpTime} onChange={event => setJumpTime(event.target.value)} />
