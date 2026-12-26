@@ -13,6 +13,7 @@ import { AnalysisPanel } from "./AnalysisPanel"
 import { StudyPanel } from "./StudyPanel"
 import { applyMediaCaptions, applyYoutubeCaptions, captionTracksForMedia, type CaptionTrack, languagesMatch, loadYoutubeCaptionModules, pickCaptionTrack, readYoutubeCaptionTracks, sameCaptionTracks, unloadYoutubeCaptionModules, youtubeCaptionLanguage } from "./captions"
 import { bundledSeenFrom, mergeBundledLibrary, restoreBundledLibrary, type BundledSeen } from "./bundled-library"
+import { classResourceFor } from "./class-resources"
 import { downloadLibrary, readLibraryBackup } from "./library-backup"
 import { removeFolder } from "./playlist-folders"
 import { canonicalYouTubeUrl, expiredStreamMessage, googleHlsDownloadPath, googleHlsPath, googleVideoItag, isCanonicalVideoId, isEphemeralGoogleStream, isExpiredGoogleVideoUrl, isGoogleVideoHost, isYouTubeVideoOnly, normalizeSourceItem, parseSourceUrl, sourceKind, youtubeEmbedUrl, youtubePlaybackUrl, youtubeStartSeconds, youtubeVideoId, fabricatedStreamVideoId } from "./source-url"
@@ -159,6 +160,7 @@ export function App() {
   const seekFlashTimer = useRef<number | undefined>(undefined)
   const active = playlist.find(x => x.id === activeId) || null
   const activeOnYouTube = playsOnYouTube(active)
+  const activeResource = classResourceFor(active)
   const playbackKey = active ? `${active.id}\0${active.url}` : ""
   const [brokenKey, setBrokenKey] = useState<string | null>(null)
   const playbackBroken = Boolean(playbackKey && brokenKey === playbackKey)
@@ -851,6 +853,7 @@ export function App() {
             {replacementError && <span role="alert">{replacementError}</span>}
           </form>}
           {active && playsOnYouTube(active) && <p className="audio-notice"><a href={active.url} target="_blank" rel="noopener noreferrer">Watch on YouTube</a></p>}
+          {activeResource && <p className="audio-notice"><a href={activeResource.url} target="_blank" rel="noopener noreferrer">{activeResource.title}</a></p>}
           <div className="statusbar"><div><span className={`status-dot ${active ? "live" : ""}`} />{message}</div>{active && <div className="source-meta"><span>{activeOnYouTube ? "YOUTUBE" : active.kind === "hls" ? "HLS STREAM" : "DIRECT MEDIA"}</span><span>•</span><span>{rate}× SPEED</span></div>}</div>
           {storageError && <p className="audio-notice" role="alert">The browser could not save the library. Export a backup from the playlist.</p>}
         </div>
