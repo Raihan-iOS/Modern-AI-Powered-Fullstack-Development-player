@@ -81,6 +81,14 @@
       "kind": "youtube",
       "addedAt": 1798316177191,
       "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
+    },
+    {
+      "id": "4fb483eb-965e-4f51-8b7a-b4def6afc7fa",
+      "url": "https://www.youtube.com/watch?v=1CENzOFjzJI",
+      "title": "Class 11 Recording — Django Setup & MVT",
+      "kind": "youtube",
+      "addedAt": 1798479696971,
+      "folderId": "99239886-32fe-434d-86d9-f9dd18d6ef80"
     }
   ],
   "folders": [

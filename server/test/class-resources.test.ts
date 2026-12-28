@@ -45,13 +45,14 @@ describe("class resources", () => {
   it("returns nothing for classes without a resource", () => {
     expect(classResourceFor({ url: "https://www.youtube.com/watch?v=sWBs7Dyi2PQ" })).toBeNull()
     expect(classResourceFor({ url: "https://www.youtube.com/watch?v=J5Agq2wsyas" })).toBeNull()
+    expect(classResourceFor({ url: "https://www.youtube.com/watch?v=1CENzOFjzJI" })).toBeNull()
     expect(classResourceFor({ url: "https://example.com/notes.mp4" })).toBeNull()
     expect(classResourceFor(null)).toBeNull()
   })
 
   it("still finds Class 08 and Class 09 resources after merging a saved library", () => {
     const savedItems = defaultLibrary.playlist
-      .filter(item => !item.url.includes("uYkc5tgh2so"))
+      .filter(item => !item.url.includes("uYkc5tgh2so") && !item.url.includes("1CENzOFjzJI"))
       .map(item => ({ ...item, title: item.title.replace(" Recording", "") }))
     const loaded = mergeBundledLibrary({
       playlist: savedItems,
@@ -68,10 +69,12 @@ describe("class resources", () => {
     const saved08 = loaded.playlist.find(item => item.url.includes("rYtH0uK4Qks"))
     const saved09 = loaded.playlist.find(item => item.url.includes("CMMfcE4s_pU"))
     const saved10 = loaded.playlist.find(item => item.url.includes("uYkc5tgh2so"))
+    const saved11 = loaded.playlist.find(item => item.url.includes("1CENzOFjzJI"))
     const saved01 = loaded.playlist.find(item => item.url.includes("sWBs7Dyi2PQ"))
     expect(classResourceFor(saved08)?.url).toBe("https://iftesamulohy.github.io/recap-python-batch3/")
     expect(classResourceFor(saved09)?.url).toBe("https://iftesamulohy.github.io/recap-python-batch3-part2/")
     expect(classResourceFor(saved10)?.url).toBe("https://iftesamulohy.github.io/class-08-project/")
+    expect(classResourceFor(saved11)).toBeNull()
     expect(classResourceFor(saved01)).toBeNull()
   })
 })
