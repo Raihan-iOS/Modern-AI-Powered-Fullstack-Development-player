@@ -30,12 +30,14 @@ button { color: inherit; }
 .stream-notice [role=alert] { color: #ffacac; }
 .workspace { width: 100%; max-width: 1480px; margin: auto; padding: 42px clamp(20px, 5vw, 76px) 32px; }
 .stage-wrap { position: relative; }
+.now-playing-title { margin: 0 4px 18px; max-width: 100%; color: #f5f5f3; font: 600 clamp(18px, 2.2vw, 26px)/1.28 Manrope, "Noto Sans Bengali", "DM Sans", sans-serif; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .ambient { position: absolute; inset: 12% 10% -3%; background: var(--accent); filter: blur(100px); opacity: .035; pointer-events: none; }
 .video-stage { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16/9; min-height: 420px; max-height: calc(100vh - 190px); overflow: hidden; border: 1px solid rgba(255,255,255,.12); border-radius: 20px; background: #0c0d0f; box-shadow: 0 30px 90px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.035); }
 .video-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px rgba(0,0,0,.2); }
 .video-stage:is(:fullscreen, [data-expanded="true"]) { width: 100%; height: 100%; min-height: 0; max-height: none; aspect-ratio: auto; border-radius: 0; border: 0; background: #000; }
 .video-stage[data-expanded="true"] { position: fixed; z-index: 110; inset: 0; }
 body:has(.video-stage[data-expanded="true"]) { overflow: hidden; }
+body:has(.video-stage:fullscreen, .video-stage[data-expanded="true"]) .now-playing-title { display: none; }
 .media-frame { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
 .video-stage video, .youtube-frame, .youtube-frame iframe { width: 100%; height: 100%; object-fit: contain; border: 0; }
 .youtube-frame { position: absolute; inset: 0; }
@@ -192,7 +194,7 @@ kbd { padding: 3px 7px; border: 1px solid var(--border); border-bottom-color: rg
 .seek-icon svg { width: 23px; height: 23px; }
 .seek-icon span { position: absolute; top: 8px; font: 700 9px/1 "DM Sans",sans-serif; }
 
-@media (max-width: 800px) { .topbar { height: auto; grid-template-columns: 1fr auto; padding: 14px 18px; gap: 12px; }.source-form { grid-column: 1/-1; grid-row: 2; }.playlist-button { padding: 0 11px; }.workspace { padding: 24px 12px; }.video-stage { min-height: 56vw; border-radius: 13px; }.video-stage:not(.has-source) { min-height: 300px; }.empty-state { padding: 24px 18px; }.empty-icon { width: 52px; height: 52px; margin-bottom: 18px; }.empty-state > p:not(.eyebrow) { font-size: 14px; margin: 16px auto 20px; }.volume-control .volume { display: none; }.controls { padding-inline: 10px; }.control-group { gap: 0; }.source-meta { display: none !important; } }
+@media (max-width: 800px) { .topbar { height: auto; grid-template-columns: 1fr auto; padding: 14px 18px; gap: 12px; }.source-form { grid-column: 1/-1; grid-row: 2; }.playlist-button { padding: 0 11px; }.workspace { padding: 24px 12px; }.now-playing-title { margin-bottom: 12px; font-size: 18px; }.video-stage { min-height: 56vw; border-radius: 13px; }.video-stage:not(.has-source) { min-height: 300px; }.empty-state { padding: 24px 18px; }.empty-icon { width: 52px; height: 52px; margin-bottom: 18px; }.empty-state > p:not(.eyebrow) { font-size: 14px; margin: 16px auto 20px; }.volume-control .volume { display: none; }.controls { padding-inline: 10px; }.control-group { gap: 0; }.source-meta { display: none !important; } }
 @media (max-width: 520px) { .brand span { display: none; }.brand strong { font-size: 15px; }.brand-mark { width: 34px; height: 34px; }.primary-button { padding: 0 11px; }.source-form .primary-button svg { display: none; }.video-stage { aspect-ratio: 16/10; }.empty-state h1 { font-size: 34px; }.progress-row { grid-template-columns: minmax(40px, auto) 1fr minmax(48px, auto); gap: 7px; }.controls .icon-button { width: 32px; height: 36px; }.controls .play-button { width: 36px; height: 36px; }.control-group:last-child > .icon-button[aria-label="Picture in picture"], .control-group:last-child > span:not(.finish-eta) { display: none; }.rate-button { padding: 0 6px; }.rate-button svg:first-child { display: none; }.controls .finish-eta { padding: 0 2px; font-size: 11px; }.controls { padding-bottom: 8px; }.drawer-head, .playlist-toolbar, .playlist-list, .drawer-foot { padding-inline: 14px; }.playlist-editor { margin-inline: 14px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
 

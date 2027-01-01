@@ -340,7 +340,7 @@ export function App() {
         if (disposed || player || !window.YT?.Player) return
         const iframe = document.createElement("iframe")
         iframe.className = "youtube-embed"
-        iframe.title = "YouTube video"
+        iframe.title = active.title.trim() || "YouTube video"
         iframe.allowFullscreen = true
         iframe.referrerPolicy = "strict-origin-when-cross-origin"
         iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -767,6 +767,7 @@ export function App() {
       </form>}
 
       <section className="workspace">
+        {active && <h1 className="now-playing-title">{active.title.trim() || "Untitled video"}</h1>}
         <div className="stage-wrap">
           <div className="ambient" />
           <div ref={stageRef} tabIndex={-1} className={`video-stage ${active ? "has-source" : ""}`} data-expanded={expanded} data-controls-idle={controlsIdle}
