@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isVideoId, validateQuiz, validateSummary } from "../src/study-schema"
 import { callGemini, callGeminiRaw, DEFAULT_GEMINI_MODEL, frameExtractBody, parseModelJson, type TokenUsage } from "../server/worker/gemini"
 import { cuesToPrompt, fetchTranscript } from "../server/worker/transcript"
-import { DEFAULT_INTERVAL_SECONDS, dryRunReport, dHashFromGray, FRAME_BATCH_SIZE, keepChanged, mergeSnippets, parsePtsTimes, type Snippet } from "./frames"
+import { concatImageList, DEFAULT_INTERVAL_SECONDS, dryRunReport, FRAME_BATCH_SIZE, hashesFromGrayRaw, keepChanged, mergeSnippets, parsePtsTimes, sampleFilter, sceneFilter, thinSceneFrames, type Snippet } from "./frames"
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const tutorialsPath = join(root, "src/data/tutorials.json")
@@ -37,16 +37,42 @@ function run(command: string, commandArgs: string[], echo = false) {
   })
 }
 
-async function framesAt(video: string, directory: string, prefix: string, filter: string) {
-  const output = await run("ffmpeg", ["-hide_banner", "-y", "-i", video, "-vf", filter, "-q:v", "5", join(directory, `${prefix}_%04d.jpg`)])
+async function framesAt(video: string, directory: string, prefix: string, filter: string, variableRate = false) {
+  const outputName = join(directory, `${prefix}_%06d.jpg`)
+  const argsFor = (rateFlag: string[]) => ["-hide_banner", "-y", "-i", video, ...rateFlag, "-vf", filter, "-q:v", "5", outputName]
+  let output
+  try {
+    output = await run("ffmpeg", argsFor(variableRate ? ["-fps_mode", "vfr"] : []))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ""
+    if (!variableRate || !/fps_mode|Unrecognized option/i.test(message)) throw error
+    for (const name of await readdir(directory)) {
+      if (name.startsWith(`${prefix}_`)) await unlink(join(directory, name))
+    }
+    output = await run("ffmpeg", argsFor(["-vsync", "vfr"]))
+  }
   const times = parsePtsTimes(output.stderr)
   const files = (await readdir(directory)).filter(name => name.startsWith(`${prefix}_`)).sort()
+  if (times.length && times.length !== files.length) {
+    throw new Error(`ffmpeg wrote ${files.length} ${prefix} frames but logged ${times.length} timestamps.`)
+  }
   return files.map((name, index) => ({ path: join(directory, name), t: times[index] ?? index * DEFAULT_INTERVAL_SECONDS }))
 }
 
-async function hashFrame(path: string) {
-  const raw = await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", path, "-vf", "scale=9:8,format=gray", "-f", "rawvideo", "pipe:1"])
-  return dHashFromGray(raw.stdout.subarray(0, 72))
+async function hashFrames(paths: string[], directory: string) {
+  if (!paths.length) return []
+  const listPath = join(directory, "hash-frames.txt")
+  await writeFile(listPath, concatImageList(paths))
+  const argsFor = (rateFlag: string[]) => ["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listPath, "-vf", "scale=9:8,format=gray", ...rateFlag, "-f", "rawvideo", "pipe:1"]
+  let raw
+  try {
+    raw = await run("ffmpeg", argsFor(["-fps_mode", "vfr"]))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ""
+    if (!/fps_mode|Unrecognized option/i.test(message)) throw error
+    raw = await run("ffmpeg", argsFor(["-vsync", "vfr"]))
+  }
+  return hashesFromGrayRaw(raw.stdout, paths.length)
 }
 
 function objectFromModel(text: string) {
@@ -79,14 +105,19 @@ async function main() {
     const video = join(directory, "video.mp4")
     console.log(`Downloading ${videoId} at up to 720p…`)
     await run("yt-dlp", ["-f", "bv*[height<=720]+ba/b[height<=720]", "--merge-output-format", "mp4", "-o", video, `https://www.youtube.com/watch?v=${videoId}`], true)
-    const sampled = await framesAt(video, directory, "sample", `fps=1/${interval},scale=960:-2,showinfo`)
-    const scene = await framesAt(video, directory, "scene", "select='gt(scene,0.3)',scale=960:-2,showinfo")
-    const hashed = []
-    for (const frame of [...sampled, ...scene]) hashed.push({ ...frame, hash: await hashFrame(frame.path) })
+    const sampled = await framesAt(video, directory, "sample", sampleFilter(interval))
+    const extractedScenes = await framesAt(video, directory, "scene", sceneFilter(), true)
+    const thinned = thinSceneFrames(extractedScenes)
+    if (thinned.dropped) {
+      console.warn(`scene frames: kept ${thinned.frames.length} of ${extractedScenes.length} after a ${thinned.capped ? "hard cap" : "minimum gap"}`)
+    }
+    const frames = [...sampled, ...thinned.frames]
+    const hashes = await hashFrames(frames.map(frame => frame.path), directory)
+    const hashed = frames.map((frame, index) => ({ ...frame, hash: hashes[index] }))
     const kept = keepChanged(hashed)
     const cues = await fetchTranscript(videoId, fetch)
     const transcript = cues?.length ? cuesToPrompt(cues) : ""
-    console.log(dryRunReport({ videoId, sampled: sampled.length, scene: scene.length, kept: kept.length, transcriptChars: transcript.length }))
+    console.log(dryRunReport({ videoId, sampled: sampled.length, scene: thinned.frames.length, kept: kept.length, transcriptChars: transcript.length }))
     if (dryRun) return
 
     const apiKey = process.env.GEMINI_API_KEY?.trim() ?? ""

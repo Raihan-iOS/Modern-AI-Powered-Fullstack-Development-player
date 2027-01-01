@@ -38,7 +38,7 @@ npm run prepare-tutorial -- GD07TrnIS0c --dry-run
 npm run prepare-tutorial -- GD07TrnIS0c
 ```
 
-`--dry-run` downloads the video (up to 720p), takes one frame every 15 seconds plus scene changes, drops near-duplicate frames with a perceptual hash, and prints the kept frame count and a token estimate. It does not call Gemini. The real run sends those frames in batches of 8 at low resolution (about 280 tokens each on Gemini 3), asks for the code verbatim, then writes the summary and quiz with the same schema as the worker. It prints estimated and actual `usageMetadata` totals and updates `src/data/tutorials.json`. Commit that file and redeploy Pages. `--interval=15` can be 10 to 20.
+`--dry-run` downloads the video (up to 720p), takes one frame every 15 seconds plus scene changes, drops near-duplicate frames with a perceptual hash, and prints the kept frame count and a token estimate. Scene extraction uses variable frame rate so ffmpeg does not duplicate each cut to the source fps, then keeps scene frames at least 2 seconds apart and at most 400 of them. It does not call Gemini. The real run sends those frames in batches of 8 at low resolution (about 280 tokens each on Gemini 3), asks for the code verbatim, then writes the summary and quiz with the same schema as the worker. It prints estimated and actual `usageMetadata` totals and updates `src/data/tutorials.json`. Commit that file and redeploy Pages. `--interval=15` can be 10 to 20.
 
 A two-hour class stays one transcript call on the worker. The optional video path is several 15-minute calls and is off. The prepare script never sends the file, only the frames that changed.
 
